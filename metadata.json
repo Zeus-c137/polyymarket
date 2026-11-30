@@ -1,6 +1,6 @@
 {
-  "name": "Rentdue platform",
-  "description": "High-performance, mobile-first cloud platform offering high-yield processing nodes . Users create runs, harvest daily dividends, and earn referral commissions with secure cash payouts.",
+  "name": "Polyymarket",
+  "description": "High-performance, mobile-first cloud platform",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
