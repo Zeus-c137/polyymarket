@@ -246,7 +246,7 @@ export default function TransactionHistoryView({ phone, siteConfig, initialFilte
             const productName = product?.name || catalogFallback?.name || String(txMetadata.sourceItemName || "").trim();
             const tierNameFromItem = String(tx.itemId || "").startsWith("tier:") ? String(tx.itemId).slice(5) : "";
             const tierName = String(txMetadata.tierName || txMetadata.category || tierNameFromItem).trim();
-            const configuredTier = Object.entries(siteConfig?.vipTierMeta || {}).find(([name]) => name.trim().toLowerCase() === tierName.toLowerCase())?.[1];
+            const configuredTier = (Object.entries((siteConfig?.vipTierMeta || {}) as Record<string, { imageUrl?: string }>).find(([name]) => name.trim().toLowerCase() === tierName.toLowerCase())?.[1]) as { imageUrl?: string } | undefined;
             const tierImage = firstRenderableImage(txMetadata.tierImageUrl, configuredTier?.imageUrl);
             const milestoneImage = meta.canon === "vip_task" ? tierImage : "";
             const returnsImage = meta.canon === "daily_yield" ? productImage : "";

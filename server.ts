@@ -94,6 +94,24 @@ import {
   countPendingDeposits
 } from "./src/server/db";
 import { verifyTelegramIdToken } from "./src/server/telegramAuth";
+import {
+  PollError,
+  castFreeVote,
+  clearFreeVote,
+  closePoll,
+  createPoll,
+  getMyPollPositions,
+  getPollExposure,
+  getPollLedger,
+  getPollSnapshot,
+  listPolls,
+  publishPoll,
+  settlePoll,
+  stakeOnPoll,
+  subscribeToPollFeed,
+  updateDraftPoll,
+  voidPoll
+} from "./src/server/polls";
 import { sendPasswordResetCode, sendEmailVerificationCode, isMailConfigured } from "./src/server/mail";
 import { normalizeExternalReference } from "./src/utils/transactionMeta";
 import { migratePreset as migratePresetServer, migrateCardStyle as migrateCardStyleServer, migrateFontFamily as migrateFontFamilyServer, sanitizeSiteConfig as sanitizeSiteConfigServer } from "./src/utils/themeTokens";
@@ -798,20 +816,33 @@ async function getAuthenticatedUserPhone(req: express.Request): Promise<string |
   }
 }
 
+// Validates the administrator cookie (or bearer token). One implementation is
+// shared by the admin API guard and the support chat, so a route can never
+// disagree with the middleware about what counts as an admin session.
+async function getAuthenticatedAdminPhone(req: express.Request): Promise<string | null> {
+  try {
+    const token = getCookieValue(req, ADMIN_SESSION_COOKIE) || String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    const [payload, signature] = token.split(".");
+    if (!payload || !signature) return null;
+    const session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const config = await getSiteConfig();
+    const secret = adminSessionSecret(config);
+    if (!secret || session.phone !== config.adminPhone || Number(session.exp) < Math.floor(Date.now() / 1000) || !validAdminSignature(payload, signature, secret)) {
+      return null;
+    }
+    return String(session.phone);
+  } catch {
+    return null;
+  }
+}
+
 // Admin API calls are same-origin and use this HttpOnly cookie. This closes the
 // previous gap where every admin data/mutation endpoint was publicly callable.
 app.use("/api/admin", async (req, res, next) => {
   if (req.path === "/login" || req.path === "/access/activate") return next();
   try {
-    const token = getCookieValue(req, ADMIN_SESSION_COOKIE) || String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    const [payload, signature] = token.split(".");
-    if (!payload || !signature) return res.status(401).json({ error: "Admin sign-in is required." });
-    const session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    const config = await getSiteConfig();
-    const secret = adminSessionSecret(config);
-    if (!secret || session.phone !== config.adminPhone || Number(session.exp) < Math.floor(Date.now() / 1000) || !validAdminSignature(payload, signature, secret)) {
-      return res.status(401).json({ error: "Admin session expired. Please sign in again." });
-    }
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
     next();
   } catch (error) {
     logError("[Admin Auth] session validation failed:", error);
@@ -1265,9 +1296,15 @@ app.post("/api/auth/login", async (req, res) => {
 
 // Update Profile
 app.post("/api/auth/profile", async (req, res) => {
-  const { phone, username, operator, customPhone, usdtAddress, newPassword } = req.body;
+  const { username, operator, customPhone, usdtAddress, newPassword } = req.body;
 
-  if (!phone || !username || !operator || !customPhone) {
+  const authenticatedPhone = await getAuthenticatedUserPhone(req);
+  if (!authenticatedPhone) {
+    return res.status(401).json({ error: "Please sign in before updating your profile." });
+  }
+  const phone = authenticatedPhone;
+
+  if (!username || !operator || !customPhone) {
     return res.status(400).json({ error: "Missing updated profile parameters." });
   }
 
@@ -1314,12 +1351,163 @@ app.post("/api/auth/profile", async (req, res) => {
 // Fetch Profile details
 app.get("/api/profile/:phone", async (req, res) => {
   try {
-    await ensureUserDailyYields(req.params.phone);
-    const profile = await getUserProfile(req.params.phone);
+    const phone = normalizePhone(req.params.phone);
+    const authenticatedPhone = await getAuthenticatedUserPhone(req);
+    if (!authenticatedPhone || authenticatedPhone !== phone) {
+      return res.status(401).json({ error: "Please sign in again to view this profile." });
+    }
+    await ensureUserDailyYields(phone);
+    const profile = await getUserProfile(phone);
     res.json(publicProfile(profile));
   } catch (error: any) {
     logError("Profile Fetch Error:", error);
     res.status(404).json({ error: error.message });
+  }
+});
+
+// ================= POLL MARKET ENDPOINTS =================
+//
+// A poll is the product: the list, one poll, a stake, a free vote, my
+// positions, a public proof ledger and a live odds stream. Every money
+// mutation derives the account from the session cookie; no route here accepts
+// a phone number from the body or a URL.
+
+function pollErrorResponse(error: any, fallback = "The poll market could not complete that request.") {
+  if (error instanceof PollError) {
+    return { status: error.statusCode, body: { error: error.message } };
+  }
+  logError("[Polls] unexpected failure:", error);
+  return errorResponse(error, fallback, 500);
+}
+
+app.get("/api/polls", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    const requested = String(req.query.status || "open");
+    // Drafts are admin-only surfaces; the public list never renders one.
+    if (requested === "draft") {
+      return res.status(403).json({ error: "Draft polls are not public." });
+    }
+    const status = requested === "all" || requested === "closed" ? requested : "open";
+    const polls = await listPolls({ status, limit: Number(req.query.limit) || 50, phone });
+    res.json({ success: true, polls, serverTime: new Date().toISOString() });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "Polls could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+// Declared before /api/polls/:id so "mine" is not read as a poll id.
+app.get("/api/polls/mine", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    if (!phone) return res.status(401).json({ error: "Sign in to see your positions." });
+    const positions = await getMyPollPositions(phone);
+    res.json({ success: true, positions });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "Your positions could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+// Live odds. A snapshot on connect, then one message per stake or vote, and a
+// heartbeat so a dead proxy is detected. The client falls back to polling when
+// EventSource fails, so this can degrade without lying about the price.
+app.get("/api/polls/:id/stream", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    const snapshot = await getPollSnapshot(req.params.id, phone);
+    if (!snapshot) return res.status(404).json({ error: "This poll does not exist." });
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no"
+    });
+    const send = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    send(snapshot);
+
+    const unsubscribe = subscribeToPollFeed(snapshot.id, (next) => send(next));
+    const heartbeat = setInterval(() => res.write(": ping\n\n"), 15_000);
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+      res.end();
+    });
+  } catch (error: any) {
+    // Once headers are sent this cannot send JSON; the client reconnects.
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+    const response = pollErrorResponse(error, "The live odds could not be opened.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.get("/api/polls/:id", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    const poll = await getPollSnapshot(req.params.id, phone);
+    if (!poll) return res.status(404).json({ error: "This poll does not exist." });
+    if (poll.status === "draft") return res.status(404).json({ error: "This poll does not exist." });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "This poll could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+// Public proof-of-pool. Anyone can check the open stake, escrow, payouts and
+// rake for a poll and see whether they reconcile.
+app.get("/api/polls/:id/ledger", async (req, res) => {
+  try {
+    const ledger = await getPollLedger(req.params.id);
+    if (!ledger || ledger.poll.status === "draft") {
+      return res.status(404).json({ error: "This poll does not exist." });
+    }
+    res.json({ success: true, ...ledger });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll ledger could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/polls/:id/stake", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    if (!phone) return res.status(401).json({ error: "Sign in before staking." });
+    const { outcomeKey, amount, clientRequestId } = req.body || {};
+    const poll = await stakeOnPoll({ phone, pollId: req.params.id, outcomeKey, amount, clientRequestId });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The stake could not be placed.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/polls/:id/vote", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    if (!phone) return res.status(401).json({ error: "Sign in before voting." });
+    const poll = await castFreeVote({ phone, pollId: req.params.id, outcomeKey: req.body?.outcomeKey });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The vote could not be saved.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.delete("/api/polls/:id/vote", async (req, res) => {
+  try {
+    const phone = await getAuthenticatedUserPhone(req);
+    if (!phone) return res.status(401).json({ error: "Sign in before voting." });
+    const poll = await clearFreeVote({ phone, pollId: req.params.id });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The vote could not be cleared.");
+    res.status(response.status).json(response.body);
   }
 });
 
@@ -1339,8 +1527,13 @@ app.get("/api/items", async (req, res) => {
 // Get user active subscriptions nodes
 app.get("/api/subscriptions/:phone", async (req, res) => {
   try {
-    await ensureUserDailyYields(req.params.phone);
-    const list = await getUserSubscriptions(req.params.phone);
+    const phone = normalizePhone(req.params.phone);
+    const authenticatedPhone = await getAuthenticatedUserPhone(req);
+    if (!authenticatedPhone || authenticatedPhone !== phone) {
+      return res.status(401).json({ error: "Please sign in again to view your positions." });
+    }
+    await ensureUserDailyYields(phone);
+    const list = await getUserSubscriptions(phone);
     res.json(list);
   } catch (error: any) {
     logError("Get subs error:", error);
@@ -1350,10 +1543,14 @@ app.get("/api/subscriptions/:phone", async (req, res) => {
 
 // Activate / purchase subscription item
 app.post("/api/items/subscribe", async (req, res) => {
-  const { phone, itemId } = req.body;
+  const { itemId } = req.body;
+  const phone = await getAuthenticatedUserPhone(req);
 
-  if (!phone || !itemId) {
-    return res.status(400).json({ error: "Missing subscription values phone and itemId." });
+  if (!phone) {
+    return res.status(401).json({ error: "Please sign in before purchasing a product." });
+  }
+  if (!itemId) {
+    return res.status(400).json({ error: "Missing subscription value itemId." });
   }
 
   try {
@@ -1368,10 +1565,14 @@ app.post("/api/items/subscribe", async (req, res) => {
 
 // Claim accumulated mining points
 app.post("/api/subscriptions/claim", async (req, res) => {
-  const { subId, phone } = req.body;
+  const { subId } = req.body;
+  const phone = await getAuthenticatedUserPhone(req);
 
-  if (!subId || !phone) {
-    return res.status(400).json({ error: "Missing subId and user phone metadata parameters." });
+  if (!phone) {
+    return res.status(401).json({ error: "Please sign in before collecting returns." });
+  }
+  if (!subId) {
+    return res.status(400).json({ error: "Missing subId parameter." });
   }
 
   try {
@@ -1388,7 +1589,12 @@ app.post("/api/subscriptions/claim", async (req, res) => {
 // Virtual gallery: every finished run owns one keepsake row.
 app.get("/api/collectibles/:phone", async (req, res) => {
   try {
-    const list = await getUserCollectibles(req.params.phone);
+    const phone = normalizePhone(req.params.phone);
+    const authenticatedPhone = await getAuthenticatedUserPhone(req);
+    if (!authenticatedPhone || authenticatedPhone !== phone) {
+      return res.status(401).json({ error: "Please sign in again to view your collection." });
+    }
+    const list = await getUserCollectibles(phone);
     res.json(list);
   } catch (error: any) {
     logError("Get collectibles error:", error);
@@ -1398,10 +1604,14 @@ app.get("/api/collectibles/:phone", async (req, res) => {
 
 // Autocredit runs till the cycle is done — this tap completes ownership.
 app.post("/api/collectibles/claim", async (req, res) => {
-  const { phone, subscriptionId } = req.body;
+  const { subscriptionId } = req.body;
+  const phone = await getAuthenticatedUserPhone(req);
 
-  if (!phone || !subscriptionId) {
-    return res.status(400).json({ error: "Missing phone and subscriptionId parameters." });
+  if (!phone) {
+    return res.status(401).json({ error: "Please sign in before claiming this keepsake." });
+  }
+  if (!subscriptionId) {
+    return res.status(400).json({ error: "Missing subscriptionId parameter." });
   }
 
   try {
@@ -1415,16 +1625,17 @@ app.post("/api/collectibles/claim", async (req, res) => {
 
 // Cashout Point conversion
 app.post("/api/profile/withdraw", async (req, res) => {
-  const phone = normalizePhone(req.body?.phone);
   const points = req.body?.points;
   const numPoints = parseInt(points);
-
-  if (!phone || isNaN(numPoints) || numPoints <= 0) {
-    return res.status(400).json({ error: "Specify a valid non-zero points amount for withdrawal." });
-  }
   const authenticatedPhone = await getAuthenticatedUserPhone(req);
-  if (!authenticatedPhone || authenticatedPhone !== phone) {
+
+  if (!authenticatedPhone) {
     return res.status(401).json({ error: "Please sign in again before requesting a withdrawal." });
+  }
+  const phone = authenticatedPhone;
+
+  if (isNaN(numPoints) || numPoints <= 0) {
+    return res.status(400).json({ error: "Specify a valid non-zero points amount for withdrawal." });
   }
 
   try {
@@ -1591,10 +1802,14 @@ async function getGatewayToken(): Promise<string> {
 
 // 1. GATEWAY DEPOSIT / COLLECTION
 app.post("/api/payment/deposit", async (req, res) => {
-  const { phone, amount, operator, depositPhone, type, itemId } = req.body;
+  const { amount, operator, depositPhone, type, itemId } = req.body;
   const depAmt = parseInt(amount);
+  const phone = await getAuthenticatedUserPhone(req);
 
-  if (!phone || isNaN(depAmt) || depAmt <= 0 || !operator || !depositPhone) {
+  if (!phone) {
+    return res.status(401).json({ error: "Please sign in before making a deposit." });
+  }
+  if (isNaN(depAmt) || depAmt <= 0 || !operator || !depositPhone) {
     return res.status(400).json({ error: "Missing parameters. Enter a valid deposit amount." });
   }
 
@@ -1704,12 +1919,16 @@ app.post("/api/payment/deposit", async (req, res) => {
 
 // 1.5 MANUAL/OFFLINE DEPOSIT SUBMISSION
 app.post("/api/manual/deposit", async (req, res) => {
-  const { phone, amount, operator, senderPhone, transId, itemId } = req.body;
+  const { amount, operator, senderPhone, transId, itemId } = req.body;
   const depAmt = parseInt(amount);
   const reference = String(transId || "").trim();
   const normalizedReference = normalizeExternalReference(reference);
+  const phone = await getAuthenticatedUserPhone(req);
 
-  if (!phone || isNaN(depAmt) || depAmt <= 0 || !operator || !senderPhone || !normalizedReference || normalizedReference.length > 160) {
+  if (!phone) {
+    return res.status(401).json({ error: "Please sign in before submitting a deposit." });
+  }
+  if (isNaN(depAmt) || depAmt <= 0 || !operator || !senderPhone || !normalizedReference || normalizedReference.length > 160) {
     return res.status(400).json({ error: "Please provide a valid amount and transaction reference." });
   }
 
@@ -1775,14 +1994,21 @@ app.post("/api/manual/deposit", async (req, res) => {
 // 2. GATEWAY TRANSACTION STATUS CHECK & PROVISIONING
 app.post("/api/payment/status", async (req, res) => {
   const { trans_id } = req.body;
+  const authenticatedPhone = await getAuthenticatedUserPhone(req);
 
+  if (!authenticatedPhone) {
+    return res.status(401).json({ error: "Please sign in before checking a payment." });
+  }
   if (!trans_id) {
     return res.status(400).json({ error: "trans_id parameter is required." });
   }
 
   try {
     const tx = await getTransaction(trans_id);
-    if (!tx) {
+    // A transaction reference is not a secret. Return the same 404 for a
+    // missing row and for another account's row so the route cannot be used
+    // to enumerate other users' deposits.
+    if (!tx || String(tx.userId) !== authenticatedPhone) {
       return res.status(404).json({ error: "Transaction record was not found." });
     }
 
@@ -2133,32 +2359,12 @@ app.post("/api/payment/webhook", async (req, res) => {
   }
 });
 
-// Kept for backward compatibility
-app.post("/api/profile/deposit", async (req, res) => {
-  const { phone, amount, operator, depositPhone } = req.body;
-  const depAmt = parseInt(amount);
-
-  if (!phone || isNaN(depAmt) || depAmt <= 0 || !operator || !depositPhone) {
-    return res.status(400).json({ error: "Please input full merchant phone, operator, and valid non-zero deposit amount." });
-  }
-
-  try {
-    const config = await getSiteConfig();
-    const minimumDeposit = getMinimumDepositAmount(config);
-    const maximumDeposit = getMaximumDepositAmount(config);
-    if (depAmt < minimumDeposit) {
-      return res.status(400).json({ error: `Minimum deposit is UGX ${minimumDeposit.toLocaleString()}.` });
-    }
-    if (maximumDeposit > 0 && depAmt > maximumDeposit) {
-      return res.status(400).json({ error: `Maximum deposit is UGX ${maximumDeposit.toLocaleString()}.` });
-    }
-
-    const updatedProfile = await processDeposit(phone, depAmt, operator, depositPhone);
-    res.json({ success: true, profile: publicProfile(updatedProfile) });
-  } catch (error: any) {
-    logError("Direct deposit error:", error);
-    res.status(400).json({ error: error.message });
-  }
+// Retired. This route credited a deposit straight to the user row with no
+// provider collection and no admin approval, so any caller could mint
+// withdrawable capital. Clients use /api/payment/deposit or
+// /api/manual/deposit, both of which persist a pending row first.
+app.post("/api/profile/deposit", async (_req, res) => {
+  res.status(410).json({ error: "Direct crediting is no longer available. Use the payment deposit flow." });
 });
 
 // Fetch non-simulated persistent user notification logs
@@ -2196,7 +2402,12 @@ app.get("/api/profile/transactions/:phone", async (req, res) => {
 // Referrals summary categorized index
 app.get("/api/profile/referrals/:phone", async (req, res) => {
   try {
-    const statsList = await getReferreeStatsList(req.params.phone);
+    const phone = normalizePhone(req.params.phone);
+    const authenticatedPhone = await getAuthenticatedUserPhone(req);
+    if (!authenticatedPhone || authenticatedPhone !== phone) {
+      return res.status(401).json({ error: "Please sign in again to view your referrals." });
+    }
+    const statsList = await getReferreeStatsList(phone);
     res.json(statsList);
   } catch (error: any) {
     logError("Get referrals lists error:", error);
@@ -2219,9 +2430,15 @@ app.get("/api/chat/room/:roomId", async (req, res) => {
 
 // Post a chat message
 app.post("/api/chat/send", async (req, res) => {
-  const { roomId, sender, senderName, text, image } = req.body;
+  const { roomId, senderName, text, image } = req.body;
+  // The support desk replies with its admin session; everyone else replies as
+  // themselves. The sender identity always comes from a verified session.
+  const sender = (await getAuthenticatedAdminPhone(req)) ? "admin" : await getAuthenticatedUserPhone(req);
 
-  if (!roomId || !sender || !senderName || (!text && !image)) {
+  if (!sender) {
+    return res.status(401).json({ error: "Please sign in before posting a message." });
+  }
+  if (!roomId || !senderName || (!text && !image)) {
     return res.status(400).json({ error: "Incomplete chat parameters." });
   }
 
@@ -3251,7 +3468,12 @@ app.put("/api/admin/config", async (req, res) => {
 
 app.get("/api/user/gift_codes/available/:phone", async (req, res) => {
   try {
-    const count = await getAvailableGiftCodeCount(req.params.phone);
+    const phone = normalizePhone(req.params.phone);
+    const authenticatedPhone = await getAuthenticatedUserPhone(req);
+    if (!authenticatedPhone || authenticatedPhone !== phone) {
+      return res.status(401).json({ error: "Please sign in again to use gift codes." });
+    }
+    const count = await getAvailableGiftCodeCount(phone);
     res.json({ available: count > 0, count });
   } catch (e: any) {
     res.status(400).json({ error: e.message });
@@ -3260,7 +3482,11 @@ app.get("/api/user/gift_codes/available/:phone", async (req, res) => {
 
 app.post("/api/user/redeem_gift_code", async (req, res) => {
   try {
-    const { phone, code } = req.body;
+    const { code } = req.body;
+    const phone = await getAuthenticatedUserPhone(req);
+    if (!phone) {
+      return res.status(401).json({ error: "Please sign in before redeeming a gift code." });
+    }
     const result = await redeemGiftCode(phone, code);
     res.json(result);
   } catch (e: any) {
@@ -3270,7 +3496,10 @@ app.post("/api/user/redeem_gift_code", async (req, res) => {
 
 app.post("/api/user/checkin", async (req, res) => {
   try {
-    const { phone } = req.body;
+    const phone = await getAuthenticatedUserPhone(req);
+    if (!phone) {
+      return res.status(401).json({ error: "Please sign in before checking in." });
+    }
     const result = await dailyCheckin(phone);
     res.json(result);
   } catch (e: any) {
@@ -3296,6 +3525,97 @@ app.get('/api/profile/checkin-history/:phone', async (req, res) => {
 });
 
 // Admin config endpoint
+// ================= POLL MARKET (ADMIN) =================
+// Draft, publish, close, settle and void are separate actions so a poll can
+// never be both live and settled, and a settlement always names its outcome.
+
+app.get("/api/admin/polls", async (_req, res) => {
+  try {
+    const polls = await listPolls({ status: "all", limit: 200 });
+    res.json({ success: true, polls });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "Polls could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.get("/api/admin/polls/exposure", async (_req, res) => {
+  try {
+    const exposure = await getPollExposure();
+    res.json({ success: true, exposure });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "Poll exposure could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/polls", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const body = req.body || {};
+    const poll = body.id
+      ? await updateDraftPoll(String(body.id), body)
+      : await createPoll({ ...body, createdBy: adminPhone });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll could not be saved.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/polls/:id/publish", async (req, res) => {
+  try {
+    const poll = await publishPoll(req.params.id);
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll could not be published.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/polls/:id/close", async (req, res) => {
+  try {
+    const poll = await closePoll(req.params.id);
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll could not be closed.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/polls/:id/settle", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const poll = await settlePoll({
+      pollId: req.params.id,
+      outcomeKey: req.body?.outcomeKey,
+      settledBy: adminPhone
+    });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll could not be settled.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/polls/:id/void", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const poll = await voidPoll({
+      pollId: req.params.id,
+      reason: req.body?.reason,
+      voidedBy: adminPhone
+    });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll could not be voided.");
+    res.status(response.status).json(response.body);
+  }
+});
+
 app.post("/api/admin/gift_codes", async (req, res) => {
   try {
     const { code, amount, maxRedemptions, expiryDate } = req.body;

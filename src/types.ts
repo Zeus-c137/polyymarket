@@ -89,6 +89,92 @@ export interface SiteConfig {
   fontFamily?: string;
   fontSizeScale?: "sm" | "md" | "lg" | "xl";
   textColor?: string;
+  // Poll market. Staked (real-money) polls stay behind this flag until the
+  // betting licence and the gateway approval exist; free polls never need it.
+  stakedPollsEnabled?: boolean;
+  pollRakeBps?: number;
+  pollMinStake?: number;
+  pollPerUserCap?: number;
+}
+
+export type PollMode = "free" | "staked";
+export type PollStatus = "draft" | "open" | "closed" | "settled" | "void";
+export type PollOutcomeKey = "yes" | "no";
+
+/** One side of a poll, priced as a share of the whole pool. */
+export interface PollOutcomeView {
+  key: PollOutcomeKey;
+  label: string;
+  poolAmount: number;
+  stakeCount: number;
+  voteCount: number;
+  /** Whole-number share of the pool (or of votes in free mode). */
+  impliedPct: number;
+  /** Payout multiplier if the poll closed at this instant; 0 = no pool yet. */
+  multiplier: number;
+}
+
+/** An account's position on one poll, as shown in "My positions". */
+export interface PollPositionView {
+  id: string;
+  pollId: string;
+  outcomeKey: PollOutcomeKey;
+  stake: number;
+  status: "open" | "won" | "lost" | "refunded";
+  payout: number;
+  createdAt: string;
+  settledAt?: string | null;
+  poll: {
+    question: string;
+    slug: string;
+    mode: PollMode;
+    status: PollStatus;
+    closesAt: string;
+    settledOutcomeKey?: PollOutcomeKey | null;
+  };
+}
+
+/** Everything a poll card and its detail sheet need in one read. */
+export interface PollSnapshot {
+  id: string;
+  slug: string;
+  question: string;
+  description?: string | null;
+  category: string;
+  image?: string;
+  mode: PollMode;
+  status: PollStatus;
+  rulesText?: string | null;
+  resolutionSourceUrl?: string;
+  rakeBps: number;
+  minStake: number;
+  perUserCap: number;
+  escrowTotal: number;
+  poolTotal: number;
+  openedAt?: string | null;
+  closesAt: string;
+  resolvedAt?: string | null;
+  settledOutcomeKey?: PollOutcomeKey | null;
+  voidReason?: string | null;
+  outcomes: PollOutcomeView[];
+  myVote?: PollOutcomeKey | null;
+  myStake?: number;
+  myPositions?: PollPositionView[];
+  serverTime: string;
+}
+
+/** Admin exposure read for one open staked poll. */
+export interface PollExposure {
+  id: string;
+  slug: string;
+  question: string;
+  escrowTotal: number;
+  closesAt: string;
+  largestPosition: number;
+  topThreeShare: number;
+  payoutIfYes: number;
+  payoutIfNo: number;
+  concentrationWarning: boolean;
 }
 
 export interface VipTaskConfig {
@@ -183,6 +269,11 @@ export interface UserProfile {
   lastCheckinDate?: string;
   checkinStreak?: number;
   redeemedGiftCodes?: string[];
+  // Poll market counters. stakedTotal is money locked in open poll positions
+  // right now; winningsTotal and taxWithheldTotal are lifetime totals.
+  stakedTotal?: number;
+  winningsTotal?: number;
+  taxWithheldTotal?: number;
 }
 
 export interface NotificationItem {

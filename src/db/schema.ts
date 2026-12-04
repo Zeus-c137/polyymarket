@@ -46,6 +46,12 @@ export const users = mysqlTable(
     withdrawnCash: double("withdrawn_cash").default(0).notNull(),
     totalDeposits: double("total_deposits").default(0).notNull(),
     aiIncome: double("ai_income").default(0).notNull(),
+    // Poll market balances. stakedTotal is money locked in open poll
+    // positions right now; winningsTotal and taxWithheldTotal are lifetime
+    // counters used by the payout and tax surfaces.
+    stakedTotal: double("staked_total").default(0).notNull(),
+    winningsTotal: double("winnings_total").default(0).notNull(),
+    taxWithheldTotal: double("tax_withheld_total").default(0).notNull(),
     invitesCount: int("invites_count").default(0).notNull(),
     referralRewardsEarned: double("referral_rewards_earned").default(0).notNull(),
     claimedVipTasks: json("claimed_vip_tasks").$type<string[]>().default([]),
@@ -255,6 +261,103 @@ export const vipTaskClaims = mysqlTable(
     userTaskUnique: uniqueIndex("uq_vip_task_claim_user_task").on(table.userId, table.taskId),
     statusSubmittedIdx: index("idx_vip_task_claim_status_submitted").on(table.status, table.submittedAt),
     categoryIdx: index("idx_vip_task_claim_category").on(table.category)
+  })
+);
+
+// 9a. Poll market — parimutuel pools on a YES/NO question.
+//
+// Money is integer UGX. A poll is `free` (one vote per account, no money) or
+// `staked` (a vote is a stake in the pool). pools live in poll_outcomes so a
+// settlement divides each outcome's pool without touching a user balance twice.
+export const polls = mysqlTable(
+  "polls",
+  {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    slug: varchar("slug", { length: 96 }).notNull().unique(),
+    question: varchar("question", { length: 255 }).notNull(),
+    description: text("description"),
+    category: varchar("category", { length: 64 }).default("General").notNull(),
+    image: varchar("image", { length: 512 }).default("").notNull(),
+    // "free" | "staked"
+    mode: varchar("mode", { length: 16 }).default("free").notNull(),
+    // "draft" | "open" | "closed" | "settled" | "void"
+    status: varchar("status", { length: 16 }).default("draft").notNull(),
+    rulesText: text("rules_text"),
+    resolutionSourceUrl: varchar("resolution_source_url", { length: 512 }).default("").notNull(),
+    rakeBps: int("rake_bps").default(300).notNull(),
+    minStake: double("min_stake").default(1000).notNull(),
+    // 0 = no per-account cap beyond the balance itself.
+    perUserCap: double("per_user_cap").default(0).notNull(),
+    escrowTotal: double("escrow_total").default(0).notNull(),
+    rakeCollected: double("rake_collected").default(0).notNull(),
+    openedAt: varchar("opened_at", { length: 64 }),
+    closesAt: varchar("closes_at", { length: 64 }).notNull(),
+    resolvedAt: varchar("resolved_at", { length: 64 }),
+    settledOutcomeKey: varchar("settled_outcome_key", { length: 16 }),
+    voidReason: text("void_reason"),
+    createdBy: varchar("created_by", { length: 32 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+    updatedAt: varchar("updated_at", { length: 64 }).notNull()
+  },
+  (table) => ({
+    statusClosesIdx: index("idx_polls_status_closes_at").on(table.status, table.closesAt),
+    categoryIdx: index("idx_polls_category").on(table.category)
+  })
+);
+
+// One row per outcome (exactly `yes` and `no` in v1) holding that side's pool.
+// voteCount mirrors poll_votes so a free poll can render without a COUNT query.
+export const pollOutcomes = mysqlTable(
+  "poll_outcomes",
+  {
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    key: varchar("key", { length: 16 }).notNull(),
+    label: varchar("label", { length: 32 }).notNull(),
+    poolAmount: double("pool_amount").default(0).notNull(),
+    stakeCount: int("stake_count").default(0).notNull(),
+    voteCount: int("vote_count").default(0).notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.pollId, table.key] })
+  })
+);
+
+// A stake is this row. clientRequestId is generated per submit and UNIQUE per
+// account so a retried or double-tapped stake cannot debit twice.
+export const pollPositions = mysqlTable(
+  "poll_positions",
+  {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 32 }).notNull(),
+    outcomeKey: varchar("outcome_key", { length: 16 }).notNull(),
+    stake: double("stake").notNull(),
+    // "open" | "won" | "lost" | "refunded"
+    status: varchar("status", { length: 16 }).default("open").notNull(),
+    payout: double("payout").default(0).notNull(),
+    clientRequestId: varchar("client_request_id", { length: 64 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+    settledAt: varchar("settled_at", { length: 64 })
+  },
+  (table) => ({
+    userRequestUnique: uniqueIndex("uq_poll_positions_user_request").on(table.userId, table.clientRequestId),
+    pollStatusIdx: index("idx_poll_positions_poll_status").on(table.pollId, table.status),
+    userIdx: index("idx_poll_positions_user_id").on(table.userId)
+  })
+);
+
+// Free mode only: one row per (poll, account). The primary key is the
+// double-vote guard; changing a vote updates outcome_key in place.
+export const pollVotes = mysqlTable(
+  "poll_votes",
+  {
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 32 }).notNull(),
+    outcomeKey: varchar("outcome_key", { length: 16 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.pollId, table.userId] })
   })
 );
 

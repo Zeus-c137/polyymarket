@@ -9,6 +9,9 @@ export type TransactionType =
   | "vip_task"
   | "product_activation"
   | "daily_yield"
+  | "poll_stake"
+  | "poll_payout"
+  | "poll_refund"
   | "admin_adjustment";
 
 export const TRANSACTION_LABELS: Record<TransactionType, string> = {
@@ -22,6 +25,9 @@ export const TRANSACTION_LABELS: Record<TransactionType, string> = {
   referral_signup_bonus: "Referral income",
   referral_level_income: "Referral income",
   vip_task: "Milestone",
+  poll_stake: "Poll stake",
+  poll_payout: "Poll payout",
+  poll_refund: "Poll refund",
   admin_adjustment: "Balance Adjustment",
 };
 
@@ -36,6 +42,9 @@ export const TRANSACTION_ICON_KEYS: Record<TransactionType, string> = {
   referral_signup_bonus: "link3d",
   referral_level_income: "link3d",
   vip_task: "trophy3d",
+  poll_stake: "chart3d",
+  poll_payout: "trophy3d",
+  poll_refund: "wallet3d",
   admin_adjustment: "dollar3d",
 };
 
@@ -133,6 +142,8 @@ const POSITIVE: Record<string, true> = {
   referral_level_income: true,
   vip_task: true,
   daily_yield: true,
+  poll_payout: true,
+  poll_refund: true,
 };
 
 export function isPositiveTransaction(type: string, metadata?: any): boolean {
@@ -149,6 +160,7 @@ const FILTER_MAP: Record<string, (t: string) => boolean> = {
   vip_task: (t) => t === "vip_task",
   product: (t) => t === "product_activation",
   yield: (t) => t === "daily_yield",
+  polls: (t) => t === "poll_stake",
 };
 
 export function filterByHistoryFilter(transactions: any[], filter: string): any[] {

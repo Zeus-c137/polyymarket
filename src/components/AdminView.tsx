@@ -61,13 +61,15 @@ import {
   Brush,
   Sun,
   Moon,
-  Monitor
+  Monitor,
+  Compass
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useCurrency } from "../currency";
 import { UserProfile, SubscriptionItem, ThemePreset, ThemeMode, VipTaskConfig } from "../types";
 import AdminChatDesk from "./AdminChatDesk";
+import AdminMarketsTab from "./AdminMarketsTab";
 import AdminChart from "./AdminChart";
 import { BrandLogo } from "./BrandLogo";
 import { useTheme } from "../context/ThemeContext";
@@ -174,7 +176,7 @@ export default function AdminView() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // Admin tabs
-  const [activeAdminTab, setActiveAdminTab] = useState<"home" | "nodes" | "users" | "transactions" | "announcements" | "chat" | "config" | "profile" | "giftcodes">("home");
+  const [activeAdminTab, setActiveAdminTab] = useState<"home" | "markets" | "nodes" | "users" | "transactions" | "announcements" | "chat" | "config" | "profile" | "giftcodes">("home");
 
   // Data layers
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
@@ -2067,6 +2069,7 @@ export default function AdminView() {
     <>
       {[
         { id: "home", label: "Home", icon: Home },
+        { id: "markets", label: "Poll Markets", icon: Compass },
         { id: "nodes", label: "Products", icon: Package },
         { id: "users", label: "User Management", icon: Users },
         { id: "transactions", label: "Transactions", icon: Activity },
@@ -2150,6 +2153,7 @@ export default function AdminView() {
             </button>
             <h1 className="text-lg font-extrabold text-[var(--theme-text)] capitalize hidden sm:block tracking-tight">
               {activeAdminTab === "home" && "Summary"}
+              {activeAdminTab === "markets" && "Poll Markets"}
               {activeAdminTab === "nodes" && "Products"}
               {activeAdminTab === "users" && "User Management"}
               {activeAdminTab === "transactions" && "Global Ledger"}
@@ -2320,6 +2324,10 @@ export default function AdminView() {
             })()}
             
             {/* TAB: NODES / PRODUCTS */}
+            {activeAdminTab === "markets" && (
+              <AdminMarketsTab />
+            )}
+
             {activeAdminTab === "nodes" && (
               <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
                 <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4 py-2">

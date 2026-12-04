@@ -43,6 +43,10 @@ function rootCause(error: unknown): any {
   return error as any;
 }
 
+function logError(label: string, error: unknown) {
+  console.error(`[${label}]`, error instanceof Error ? error.message : String(error));
+}
+
 function databaseFailure(operation: string, error: unknown): DatabaseOperationError {
   const details = rootCause(error);
   // Duplicate entry is a user error, not a DB failure — surface it directly.
@@ -391,6 +395,9 @@ export async function getUserProfile(phone: string): Promise<UserProfile | null>
           lastCheckinDate: u.lastCheckinDate || "",
           checkinStreak: u.checkinStreak,
           redeemedGiftCodes: readJsonStringArray(u.redeemedGiftCodes),
+          stakedTotal: Number((u as any).stakedTotal || 0),
+          winningsTotal: Number((u as any).winningsTotal || 0),
+          taxWithheldTotal: Number((u as any).taxWithheldTotal || 0),
           createdAt: u.createdAt
         };
         return user;
@@ -1473,6 +1480,11 @@ export async function claimDailyReward(arg1: string, arg2: string): Promise<{ su
   let reward = 0;
   let userId = phone;
   let itemName = "your product";
+  // The node row and its claim image only exist inside the transaction
+  // closure, but the post-commit notification needs them. Hoist the values
+  // instead of re-reading the row outside the lock.
+  let creditedItemId = "";
+  let creditedItemImage = "";
 
   // A node past its final earn date is finished: the in-transaction status
   // flip below is rolled back by the throw, so the flip + collectible mint
@@ -1517,6 +1529,7 @@ export async function claimDailyReward(arg1: string, arg2: string): Promise<{ su
 
     reward = Number(sub.dailyYield || 0);
     userId = user.phone;
+    creditedItemId = String(sub.itemId || "");
     itemName = sub.itemName || itemName;
     const transactionId = `yield_${crypto.createHash("sha256").update(`${sub.id}:${today}`).digest("hex").slice(0, 56)}`;
     const creditedAt = new Date().toISOString();
@@ -1540,10 +1553,15 @@ export async function claimDailyReward(arg1: string, arg2: string): Promise<{ su
         .where(eq(schema.catalogProducts.id, sub.itemId))
         .limit(1);
       const catalogImage = String(catalogRows[0]?.imageUrl || catalogRows[0]?.image || "");
-      if (isUrlLikeImage(catalogImage)) claimImage = catalogImage;
-      else if (isUrlLikeImage(sub.image)) claimImage = String(sub.image);
+      if (isUrlLikeImage(catalogImage)) {
+        claimImage = catalogImage;
+        creditedItemImage = claimImage;
+      } else if (isUrlLikeImage(sub.image)) {
+        claimImage = String(sub.image);
+        creditedItemImage = claimImage;
+      }
     } catch {
-      if (isUrlLikeImage(sub.image)) claimImage = String(sub.image);
+      if (isUrlLikeImage(sub.image)) claimImage = String(sub.image); creditedItemImage = claimImage;
     }
 
     await tx.insert(schema.transactions).values({
@@ -1575,7 +1593,7 @@ export async function claimDailyReward(arg1: string, arg2: string): Promise<{ su
       `UGX ${reward.toLocaleString()} in returns from ${itemName} was credited to your withdrawable balance for ${today}.`,
       "daily accumulation",
       reward,
-      { eventType: "daily_yield", sourceItemId: sub.itemId, sourceItemName: itemName, sourceItemImage: claimImage }
+      { eventType: "daily_yield", sourceItemId: creditedItemId, sourceItemName: itemName, sourceItemImage: creditedItemImage }
     );
   }
 
@@ -2485,6 +2503,9 @@ export async function adminGetAllUsers(): Promise<UserProfile[]> {
           lastCheckinDate: u.lastCheckinDate || "",
           checkinStreak: u.checkinStreak,
           redeemedGiftCodes: readJsonStringArray(u.redeemedGiftCodes),
+          stakedTotal: Number((u as any).stakedTotal || 0),
+          winningsTotal: Number((u as any).winningsTotal || 0),
+          taxWithheldTotal: Number((u as any).taxWithheldTotal || 0),
           createdAt: u.createdAt
         }));
       }

@@ -21,6 +21,7 @@ import TransactionHistoryView from "./components/TransactionHistoryView";
 import VipTasksPage from "./components/VipTasksPage";
 import AlertsView from "./components/AlertsView";
 import AdminView from "./components/AdminView";
+import MarketsView from "./components/MarketsView";
 import { BrandLogo } from "./components/BrandLogo";
 import { toast } from "sonner";
 import {
@@ -387,6 +388,9 @@ export default function App() {
     if (!vipVisible) setJourneyStage(null);
   }, [vipVisible]);
   const [chatRoomDefault, setChatRoomDefault] = useState<"shared" | "admin" | "ai">("shared");
+  // The Markets tab has two surfaces: open polls and this account's positions.
+  // The dock's raised button opens positions; the tab itself opens the list.
+  const [marketsView, setMarketsView] = useState<"markets" | "positions">("markets");
   const [autoOpenWithdraw, setAutoOpenWithdraw] = useState(false);
   const [preselectedGpuRent, setPreselectedGpuRent] = useState<SubscriptionItem | null>(null);
   
@@ -731,17 +735,11 @@ export default function App() {
                 transition={{ duration: 0.12 }}
                 className="w-full flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-1.5 sm:px-2 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <CatalogView
-                  items={items}
+                <MarketsView
                   userProfile={userProfile}
                   siteConfig={siteConfig}
-                  activeSubscriptions={activeNodes}
-                  onRentWithMmoney={(item) => {
-                    setPreselectedGpuRent(item);
-                    setActiveTab("deposit");
-                  }}
-                  onSubscribeSuccess={handleSubscribeSuccess}
-                  onActivationContinue={() => setActiveTab("income")}
+                  initialView={marketsView}
+                  onViewChange={setMarketsView}
                   onNavigateToDeposit={() => setActiveTab("deposit")}
                 />
               </motion.div>
@@ -1018,19 +1016,21 @@ export default function App() {
             <NavItem
               label="Markets"
               active={activeTab === "catalog"}
-              onClick={() => setActiveTab("catalog")}
+              onClick={() => { setMarketsView("markets"); setActiveTab("catalog"); }}
               icon={<Compass className="h-[22px] w-[22px]" />}
               activeIcon={<Compass fill="currentColor" className="h-[22px] w-[22px]" />}
             />
 
-            {/* My Bots — raised floating action */}
+            {/* Positions — raised floating action. The dock shows this
+                account's open and settled poll positions; the Markets tab
+                stays one tap away beside it. */}
             <div className="flex flex-col items-center">
               <button
                 type="button"
-                onClick={() => setActiveTab("income")}
-                aria-label="My Bots"
-                aria-current={activeTab === "income" ? "page" : undefined}
-                className={`-mt-7 mb-0.5 h-12 w-12 place-items-center rounded-full bg-[var(--theme-card-bg)]/40 backdrop-blur-[20px] backdrop-saturate-[180%] grid border active:scale-90 transition-all duration-200 ${activeTab === "income" ? "border-[var(--theme-primary)] text-[var(--theme-primary)]" : "border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70"}`}
+                onClick={() => { setMarketsView("positions"); setActiveTab("catalog"); }}
+                aria-label="Positions"
+                aria-current={activeTab === "catalog" && marketsView === "positions" ? "page" : undefined}
+                className={`-mt-7 mb-0.5 h-12 w-12 place-items-center rounded-full bg-[var(--theme-card-bg)]/40 backdrop-blur-[20px] backdrop-saturate-[180%] grid border active:scale-90 transition-all duration-200 ${activeTab === "catalog" && marketsView === "positions" ? "border-[var(--theme-primary)] text-[var(--theme-primary)]" : "border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70"}`}
               >
                 {siteConfig?.logoUrl?.trim() ? (
                   <BrandLogo siteConfig={siteConfig} className="h-7 w-7 flex items-center justify-center shrink-0 [&>img]:rounded-lg" />
@@ -1038,8 +1038,8 @@ export default function App() {
                   <Zap fill="currentColor" className="h-6 w-6" />
                 )}
               </button>
-              <span className={`text-[10px] font-sans font-semibold leading-none transition-colors ${activeTab === "income" ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-60"}`}>My Bots</span>
-              <NavDot active={activeTab === "income"} />
+              <span className={`text-[10px] font-sans font-semibold leading-none transition-colors ${activeTab === "catalog" && marketsView === "positions" ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-60"}`}>Positions</span>
+              <NavDot active={activeTab === "catalog" && marketsView === "positions"} />
             </div>
 
             <NavItem

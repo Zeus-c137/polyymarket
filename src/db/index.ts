@@ -88,6 +88,9 @@ export async function ensureDatabaseSchema(): Promise<void> {
       withdrawn_cash DOUBLE NOT NULL DEFAULT 0,
       total_deposits DOUBLE NOT NULL DEFAULT 0,
       ai_income DOUBLE NOT NULL DEFAULT 0,
+      staked_total DOUBLE NOT NULL DEFAULT 0,
+      winnings_total DOUBLE NOT NULL DEFAULT 0,
+      tax_withheld_total DOUBLE NOT NULL DEFAULT 0,
       invites_count INT NOT NULL DEFAULT 0,
       referral_rewards_earned DOUBLE NOT NULL DEFAULT 0,
       claimed_vip_tasks JSON NOT NULL,
@@ -234,6 +237,64 @@ export async function ensureDatabaseSchema(): Promise<void> {
       image_url VARCHAR(512) NULL,
       tag VARCHAR(64) NULL,
       created_at VARCHAR(64) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS polls (
+      id VARCHAR(64) NOT NULL PRIMARY KEY,
+      slug VARCHAR(96) NOT NULL UNIQUE,
+      question VARCHAR(255) NOT NULL,
+      description TEXT NULL,
+      category VARCHAR(64) NOT NULL DEFAULT 'General',
+      image VARCHAR(512) NOT NULL DEFAULT '',
+      mode VARCHAR(16) NOT NULL DEFAULT 'free',
+      status VARCHAR(16) NOT NULL DEFAULT 'draft',
+      rules_text TEXT NULL,
+      resolution_source_url VARCHAR(512) NOT NULL DEFAULT '',
+      rake_bps INT NOT NULL DEFAULT 300,
+      min_stake DOUBLE NOT NULL DEFAULT 1000,
+      per_user_cap DOUBLE NOT NULL DEFAULT 0,
+      escrow_total DOUBLE NOT NULL DEFAULT 0,
+      rake_collected DOUBLE NOT NULL DEFAULT 0,
+      opened_at VARCHAR(64) NULL,
+      closes_at VARCHAR(64) NOT NULL,
+      resolved_at VARCHAR(64) NULL,
+      settled_outcome_key VARCHAR(16) NULL,
+      void_reason TEXT NULL,
+      created_by VARCHAR(32) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_polls_status_closes_at (status, closes_at),
+      INDEX idx_polls_category (category)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_outcomes (
+      poll_id VARCHAR(64) NOT NULL,
+      \`key\` VARCHAR(16) NOT NULL,
+      label VARCHAR(32) NOT NULL,
+      pool_amount DOUBLE NOT NULL DEFAULT 0,
+      stake_count INT NOT NULL DEFAULT 0,
+      vote_count INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (poll_id, \`key\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_positions (
+      id VARCHAR(64) NOT NULL PRIMARY KEY,
+      poll_id VARCHAR(64) NOT NULL,
+      user_id VARCHAR(32) NOT NULL,
+      outcome_key VARCHAR(16) NOT NULL,
+      stake DOUBLE NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'open',
+      payout DOUBLE NOT NULL DEFAULT 0,
+      client_request_id VARCHAR(64) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      settled_at VARCHAR(64) NULL,
+      UNIQUE INDEX uq_poll_positions_user_request (user_id, client_request_id),
+      INDEX idx_poll_positions_poll_status (poll_id, status),
+      INDEX idx_poll_positions_user_id (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_votes (
+      poll_id VARCHAR(64) NOT NULL,
+      user_id VARCHAR(32) NOT NULL,
+      outcome_key VARCHAR(16) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      PRIMARY KEY (poll_id, user_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     `CREATE TABLE IF NOT EXISTS collectibles (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -480,6 +541,19 @@ export async function ensureDatabaseSchema(): Promise<void> {
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) {
       throw error;
+    }
+  }
+
+  // Poll market counters on the account row. Additive and nullable-safe: every
+  // existing row keeps 0, and CREATE TABLE IF NOT EXISTS cannot add columns to
+  // a database created by an older release, so these need their own ALTERs.
+  for (const column of ["staked_total", "winnings_total", "tax_withheld_total"]) {
+    try {
+      await connection.query(`ALTER TABLE users ADD COLUMN ${column} DOUBLE NOT NULL DEFAULT 0`);
+    } catch (error: any) {
+      if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) {
+        throw error;
+      }
     }
   }
 }
