@@ -7,7 +7,7 @@ import { toast } from "sonner";
 //
 // IMPORTANT — redirect_uri: the SDK hardcodes
 //   redirect_uri = location.origin + location.pathname
-// (e.g. "https://www.rentdue.store/") and offers no override. Telegram
+// (e.g. "https://www.your-domain.example/") and offers no override. Telegram
 // exact-matches this against BotFather > Login Widget > Allowed URLs, so
 // that list must contain the page URL *exactly* (trailing slash, scheme,
 // www vs apex all matter). A mismatch fails inside the Telegram popup
@@ -41,7 +41,9 @@ export function useTelegramLogin(onAuth: (payload: TelegramAuthPayload) => void)
   useEffect(() => {
     let alive = true;
     setStatus("loading");
-    const fail = () => { if (alive) setStatus("failed"); };
+    const fail = () => {
+      if (alive) setStatus("failed");
+    };
 
     fetch("/api/auth/telegram/widget-config")
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error("unavailable"))))
@@ -51,17 +53,21 @@ export function useTelegramLogin(onAuth: (payload: TelegramAuthPayload) => void)
         if (!/^\d+$/.test(id)) return fail();
         setClientId(id);
         if (window.Telegram?.Login) return setStatus("ready");
-        document.querySelectorAll("script[data-rentdue-telegram-login]").forEach((el) => el.remove());
+        document.querySelectorAll("script[data-app-telegram-login]").forEach((el) => el.remove());
         const script = document.createElement("script");
         script.src = TELEGRAM_LOGIN_LIBRARY;
         script.async = true;
-        script.dataset.rentdueTelegramLogin = "";
-        script.onload = () => { if (alive) setStatus("ready"); };
+        script.dataset.appTelegramLogin = "";
+        script.onload = () => {
+          if (alive) setStatus("ready");
+        };
         script.onerror = fail;
         document.head.appendChild(script);
       })
       .catch(fail);
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+    };
   }, [attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);

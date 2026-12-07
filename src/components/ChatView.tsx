@@ -7,7 +7,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useGatedInterval } from "../hooks/useGatedInterval";
 import { fetchJsonWithSignal } from "../utils/abortableFetch";
 import { UserProfile, ChatMessage } from "../types";
-import { Send, Image, MessageSquare, Shield, HelpCircle, FileImage, Loader2, ChevronDown, Reply, X, Check, CheckCheck } from "lucide-react";
+import {
+  Send,
+  Image,
+  MessageSquare,
+  Shield,
+  HelpCircle,
+  FileImage,
+  Loader2,
+  ChevronDown,
+  Reply,
+  X,
+  Check,
+  CheckCheck
+} from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { chatDayLabel, sameChatList, splitQuote, splitQuoteName, dedupeChat, loadSeen, saveSeen } from "../utils/chat";
 import AiChatView from "./AiChatView";
@@ -19,13 +32,18 @@ interface ChatViewProps {
   initialRoom?: ChatRoom;
   canUpload?: boolean;
   brandName?: string;
-  activeNodes?: import("../types").SubscribedNode[];
   siteConfig?: any;
 }
 
 const SEEN_KEY = "chat_seen_v1";
 
-export default function ChatView({ userProfile, initialRoom = "shared", canUpload = false, brandName, activeNodes = [], siteConfig }: ChatViewProps) {
+export default function ChatView({
+  userProfile,
+  initialRoom = "shared",
+  canUpload = false,
+  brandName,
+  siteConfig
+}: ChatViewProps) {
   const [activeRoom, setActiveRoom] = useState<ChatRoom>("shared");
   const [aiThinking, setAiThinking] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -51,8 +69,19 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
   const otherAbortRef = useRef<AbortController | null>(null);
   const lastIdsRef = useRef<Record<string, string>>({});
 
-  const roomId = useMemo(() => activeRoom === "shared" ? "shared" : activeRoom === "admin" ? `direct_${userProfile.phone}` : "ai", [activeRoom, userProfile.phone]);
-  const otherRoomIds = useMemo(() => activeRoom === "shared" ? [`direct_${userProfile.phone}`] : activeRoom === "admin" ? ["shared"] : ["shared", `direct_${userProfile.phone}`], [activeRoom, userProfile.phone]);
+  const roomId = useMemo(
+    () => (activeRoom === "shared" ? "shared" : activeRoom === "admin" ? `direct_${userProfile.phone}` : "ai"),
+    [activeRoom, userProfile.phone]
+  );
+  const otherRoomIds = useMemo(
+    () =>
+      activeRoom === "shared"
+        ? [`direct_${userProfile.phone}`]
+        : activeRoom === "admin"
+          ? ["shared"]
+          : ["shared", `direct_${userProfile.phone}`],
+    [activeRoom, userProfile.phone]
+  );
 
   useEffect(() => {
     setActiveRoom(initialRoom);
@@ -85,7 +114,13 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
     };
   }, [roomId, activeRoom, fetchMessages]);
 
-  useGatedInterval(() => { void fetchMessages(); }, 5000, { enabled: activeRoom !== "ai", visibilityGate: true });
+  useGatedInterval(
+    () => {
+      void fetchMessages();
+    },
+    5000,
+    { enabled: activeRoom !== "ai", visibilityGate: true }
+  );
 
   const fetchOther = useCallback(async () => {
     if (document.hidden) return;
@@ -116,10 +151,18 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
 
   useEffect(() => {
     void fetchOther();
-    return () => { if (otherAbortRef.current) otherAbortRef.current.abort(); };
+    return () => {
+      if (otherAbortRef.current) otherAbortRef.current.abort();
+    };
   }, [fetchOther]);
 
-  useGatedInterval(() => { void fetchOther(); }, 30000, { enabled: otherRoomIds.length > 0, visibilityGate: true });
+  useGatedInterval(
+    () => {
+      void fetchOther();
+    },
+    30000,
+    { enabled: otherRoomIds.length > 0, visibilityGate: true }
+  );
 
   const markSeen = (room: string, list: ChatMessage[]) => {
     if (list.length === 0) return;
@@ -151,7 +194,12 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
     });
   }, [roomId, messages]);
 
-  useEffect(() => () => { if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current); }, []);
+  useEffect(
+    () => () => {
+      if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
+    },
+    []
+  );
 
   useEffect(() => {
     setShowScrollBottomBtn(false);
@@ -298,7 +346,10 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
         if (parent.id === r.id) continue;
         const parentBody = splitQuote(parent.text).body || parent.text;
         if (!parentBody) continue;
-        if (parentBody.slice(0, 120) === quotedBody || (quotedBody.length > 10 && parentBody.includes(quotedBody.slice(0, 30)))) {
+        if (
+          parentBody.slice(0, 120) === quotedBody ||
+          (quotedBody.length > 10 && parentBody.includes(quotedBody.slice(0, 30)))
+        ) {
           map.set(parent.id, (map.get(parent.id) || 0) + 1);
           break;
         }
@@ -326,7 +377,10 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
   const skeleton = (
     <div className="space-y-4 p-1" aria-label="Loading messages">
       {[0, 1, 2].map((i) => (
-        <div key={i} className={`flex flex-col max-w-[75%] space-y-1.5 ${i % 2 ? "ml-auto items-end" : "mr-auto items-start"}`}>
+        <div
+          key={i}
+          className={`flex flex-col max-w-[75%] space-y-1.5 ${i % 2 ? "ml-auto items-end" : "mr-auto items-start"}`}
+        >
           <div className="h-3 w-24 rounded-full bg-[var(--theme-card-border)] animate-pulse" />
           <div className="h-14 w-48 rounded-2xl bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] animate-pulse" />
         </div>
@@ -337,14 +391,15 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
   return (
     <div className="w-full h-full flex flex-col overflow-hidden select-none relative">
       <div className="flex-1 flex flex-col justify-between h-full min-w-0 overflow-hidden relative">
-
         <div className="px-1 py-2 flex items-center justify-center shrink-0 z-10 border-b border-[var(--theme-card-border)]">
           <div className="flex gap-1 w-full max-w-[480px]">
             <button
               type="button"
               onClick={() => switchRoom("shared")}
               className={`flex-1 flex items-center justify-center gap-2 py-3.5 relative text-[11px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
-                activeRoom === "shared" ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-60 hover:opacity-100"
+                activeRoom === "shared"
+                  ? "text-[var(--theme-primary)]"
+                  : "text-[var(--theme-text)] opacity-60 hover:opacity-100"
               }`}
             >
               <MessageSquare className="w-4 h-4" />
@@ -354,25 +409,33 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
                   {unread.shared > 99 ? "99+" : unread.shared}
                 </span>
               )}
-              {activeRoom === "shared" && <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[var(--theme-primary)] rounded-full" />}
+              {activeRoom === "shared" && (
+                <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[var(--theme-primary)] rounded-full" />
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => switchRoom("ai")}
               className={`flex-1 flex items-center justify-center gap-2 py-3.5 relative text-[11px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
-                activeRoom === "ai" ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-60 hover:opacity-100"
+                activeRoom === "ai"
+                  ? "text-[var(--theme-primary)]"
+                  : "text-[var(--theme-text)] opacity-60 hover:opacity-100"
               }`}
             >
               <span className={aiThinking ? "animate-shimmer" : undefined}>{brandName || "AI"} AI</span>
-              {activeRoom === "ai" && <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[var(--theme-primary)] rounded-full" />}
+              {activeRoom === "ai" && (
+                <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[var(--theme-primary)] rounded-full" />
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => switchRoom("admin")}
               className={`flex-1 flex items-center justify-center gap-2 py-3.5 relative text-[11px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
-                activeRoom === "admin" ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-60 hover:opacity-100"
+                activeRoom === "admin"
+                  ? "text-[var(--theme-primary)]"
+                  : "text-[var(--theme-text)] opacity-60 hover:opacity-100"
               }`}
             >
               <Shield className="w-4 h-4" />
@@ -382,13 +445,15 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
                   {unread.admin > 99 ? "99+" : unread.admin}
                 </span>
               )}
-              {activeRoom === "admin" && <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[var(--theme-primary)] rounded-full" />}
+              {activeRoom === "admin" && (
+                <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[var(--theme-primary)] rounded-full" />
+              )}
             </button>
           </div>
         </div>
 
         {activeRoom === "ai" && (
-          <AiChatView userProfile={userProfile} activeNodes={activeNodes} siteConfig={siteConfig} onThinkingChange={setAiThinking} />
+          <AiChatView userProfile={userProfile} siteConfig={siteConfig} onThinkingChange={setAiThinking} />
         )}
         <div
           ref={chatContainerRef}
@@ -453,20 +518,35 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
                         >
                           {showHeader && (
                             <div className="flex items-center gap-1.5 text-[11px] font-sans font-bold opacity-80">
-                              <span className={`truncate max-w-[140px] ${isMe ? 'text-[var(--theme-primary)]' : isSupportAdmin ? 'text-[var(--theme-accent)]' : 'text-[var(--theme-primary)]'}`}>
+                              <span
+                                className={`truncate max-w-[140px] ${isMe ? "text-[var(--theme-primary)]" : isSupportAdmin ? "text-[var(--theme-accent)]" : "text-[var(--theme-primary)]"}`}
+                              >
                                 {isMe ? "You" : isSupportAdmin ? "👾 Support" : m.senderName}
                               </span>
                               <span className="opacity-40 font-medium">•</span>
-                              <span className="text-[10px] font-medium opacity-50">{new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                              <span className="text-[10px] font-medium opacity-50">
+                                {new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                              </span>
                               {!isSystem && (
                                 <button
                                   type="button"
-                                  title={replyCounts.get(m.id) ? `${replyCounts.get(m.id)} ${replyCounts.get(m.id) === 1 ? "reply" : "replies"}` : "Reply"}
-                                  onClick={() => setReplyTo({ name: isMe ? "You" : isSupportAdmin ? "👾 Support" : m.senderName, text: splitQuote(m.text).body || "[photo]" })}
+                                  title={
+                                    replyCounts.get(m.id)
+                                      ? `${replyCounts.get(m.id)} ${replyCounts.get(m.id) === 1 ? "reply" : "replies"}`
+                                      : "Reply"
+                                  }
+                                  onClick={() =>
+                                    setReplyTo({
+                                      name: isMe ? "You" : isSupportAdmin ? "👾 Support" : m.senderName,
+                                      text: splitQuote(m.text).body || "[photo]"
+                                    })
+                                  }
                                   className="ml-auto flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--theme-primary)]/12 border border-[var(--theme-primary)]/20 text-[var(--theme-primary)] opacity-90 hover:bg-[var(--theme-primary)]/20 hover:opacity-100 transition-all cursor-pointer"
                                 >
                                   <Reply className="w-3 h-3" />
-                                  {(replyCounts.get(m.id) || 0) > 0 && <span className="text-[10px] font-black">{replyCounts.get(m.id)}</span>}
+                                  {(replyCounts.get(m.id) || 0) > 0 && (
+                                    <span className="text-[10px] font-black">{replyCounts.get(m.id)}</span>
+                                  )}
                                 </button>
                               )}
                             </div>
@@ -475,12 +555,23 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
                             <div className="flex justify-end pb-1">
                               <button
                                 type="button"
-                                title={replyCounts.get(m.id) ? `${replyCounts.get(m.id)} ${replyCounts.get(m.id) === 1 ? "reply" : "replies"}` : "Reply"}
-                                onClick={() => setReplyTo({ name: isMe ? "You" : isSupportAdmin ? "👾 Support" : m.senderName, text: splitQuote(m.text).body || "[photo]" })}
+                                title={
+                                  replyCounts.get(m.id)
+                                    ? `${replyCounts.get(m.id)} ${replyCounts.get(m.id) === 1 ? "reply" : "replies"}`
+                                    : "Reply"
+                                }
+                                onClick={() =>
+                                  setReplyTo({
+                                    name: isMe ? "You" : isSupportAdmin ? "👾 Support" : m.senderName,
+                                    text: splitQuote(m.text).body || "[photo]"
+                                  })
+                                }
                                 className="flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--theme-primary)]/12 border border-[var(--theme-primary)]/20 text-[var(--theme-primary)] opacity-90 hover:bg-[var(--theme-primary)]/20 transition-all cursor-pointer"
                               >
                                 <Reply className="w-3 h-3" />
-                                {(replyCounts.get(m.id) || 0) > 0 && <span className="text-[10px] font-black">{replyCounts.get(m.id)}</span>}
+                                {(replyCounts.get(m.id) || 0) > 0 && (
+                                  <span className="text-[10px] font-black">{replyCounts.get(m.id)}</span>
+                                )}
                               </button>
                             </div>
                           )}
@@ -508,8 +599,16 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
                           )}
                           {!showHeader && (
                             <div className="flex justify-end items-center gap-1 pt-1.5 text-[10px] leading-none text-[var(--theme-text)] opacity-40">
-                              <span>{new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                              {isMe && !failed && (m.id.startsWith("tmp_") ? <Check className="w-3 h-3" /> : <CheckCheck className="w-3.5 h-3.5" />)}
+                              <span>
+                                {new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                              </span>
+                              {isMe &&
+                                !failed &&
+                                (m.id.startsWith("tmp_") ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <CheckCheck className="w-3.5 h-3.5" />
+                                ))}
                             </div>
                           )}
                         </div>
@@ -538,7 +637,11 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
           </button>
         )}
 
-        <form onSubmit={handleSendMessage} style={activeRoom === "ai" ? { display: "none" } : undefined} className="p-3 border-t border-[var(--theme-card-border)] bg-transparent space-y-2 shrink-0">
+        <form
+          onSubmit={handleSendMessage}
+          style={activeRoom === "ai" ? { display: "none" } : undefined}
+          className="p-3 border-t border-[var(--theme-card-border)] bg-transparent space-y-2 shrink-0"
+        >
           <AnimatePresence>
             {replyTo && (
               <motion.div
@@ -557,7 +660,12 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
                     <span className="opacity-60"> — {replyTo.text.slice(0, 80)}</span>
                   </span>
                 </div>
-                <button type="button" onClick={() => setReplyTo(null)} className="ml-2 p-1.5 rounded-full bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70 hover:opacity-100 hover:border-[var(--theme-primary)]/30 transition-all cursor-pointer shrink-0" title="Cancel reply">
+                <button
+                  type="button"
+                  onClick={() => setReplyTo(null)}
+                  className="ml-2 p-1.5 rounded-full bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70 hover:opacity-100 hover:border-[var(--theme-primary)]/30 transition-all cursor-pointer shrink-0"
+                  title="Cancel reply"
+                >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </motion.div>
@@ -568,7 +676,9 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
             <div className="flex items-center justify-between bg-[var(--theme-bg)] p-2.5 rounded-[var(--theme-radius)] text-xs font-sans text-[var(--theme-text)] border border-[var(--theme-card-border)] animate-fadeIn">
               <div className="flex items-center gap-2">
                 <FileImage className="w-4 h-4 text-[var(--theme-primary)] block shrink-0" />
-                <span className="truncate max-w-[150px] sm:max-w-xs font-medium">{imageName || "Screenshot attachment"}</span>
+                <span className="truncate max-w-[150px] sm:max-w-xs font-medium">
+                  {imageName || "Screenshot attachment"}
+                </span>
               </div>
               <button
                 type="button"
@@ -582,14 +692,12 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
 
           <div className="flex gap-2 items-center">
             {canUpload && (
-              <label className="w-11 h-11 btn-3d-secondary text-[var(--theme-text)] rounded-[var(--theme-radius)] flex items-center justify-center cursor-pointer shrink-0" title="Attach screenshot">
+              <label
+                className="w-11 h-11 btn-3d-secondary text-[var(--theme-text)] rounded-[var(--theme-radius)] flex items-center justify-center cursor-pointer shrink-0"
+                title="Attach screenshot"
+              >
                 <Image className="w-4.5 h-4.5" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
+                <input type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
               </label>
             )}
 
@@ -628,7 +736,12 @@ export default function ChatView({ userProfile, initialRoom = "shared", canUploa
           className="fixed inset-0 z-[80] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 cursor-zoom-out"
           onClick={() => setLightbox(null)}
         >
-          <img src={lightbox} alt="Preview" className="max-h-[85vh] max-w-full object-contain rounded-xl" referrerPolicy="no-referrer" />
+          <img
+            src={lightbox}
+            alt="Preview"
+            className="max-h-[85vh] max-w-full object-contain rounded-xl"
+            referrerPolicy="no-referrer"
+          />
         </div>
       )}
     </div>

@@ -7,7 +7,6 @@ import express from "express";
 import crypto, { createHmac, createHash, timingSafeEqual } from "crypto";
 import path from "path";
 import fs from "fs";
-import cron from "node-cron";
 import dotenv from "dotenv";
 import { v2 as cloudinary } from "cloudinary";
 import {
@@ -16,14 +15,8 @@ import {
   loginUser,
   getUserProfile,
   updateUserProfile,
-  getSubscriptionItems,
-  subscribeToItem,
-  getUserSubscriptions,
-  getUserCollectibles,
-  claimCollectible,
   getUserTransactions,
   getCheckinHistory,
-  claimDailyReward,
   requestCashout,
   createNotification,
   getReferreeStatsList,
@@ -31,37 +24,22 @@ import {
   sendChatMessage,
   fetchSystemDashboardStats,
   getUserNotifications,
-  processDeposit,
   saveTransaction,
   getTransaction,
   completeSuccessfulDeposit,
   completeSuccessfulWithdrawal,
-  completeSuccessfulGpuActivation,
   completeFailedTransaction,
-  autoCollectUserYields,
-  ensureUserDailyYields,
   flushDatabase,
   adminGetAllUsers,
   adminOverridePassword,
   adminGetAllTransactions,
   adminUpdateTransactionStatus,
-  adminSaveCatalogItem,
-  adminDeleteCatalogItem,
-  adminDeleteAllCatalogItems,
   adminCreateGiftCode,
   adminGetGiftCodes,
   adminDeleteGiftCode,
   getAvailableGiftCodeCount,
   redeemGiftCode,
   dailyCheckin,
-  adminGetCatalogItems,
-  getVipTaskboard,
-  claimTierReward,
-  claimVerifiedVipTask,
-  verifyVipTask,
-  listPendingVipTaskClaims,
-  adminResetVipMilestones,
-  reviewVipTaskClaim,
   adminUpdateUserLockStatus,
   adminAdjustBalance,
   adminCreateAnnouncement,
@@ -76,7 +54,6 @@ import {
   getMaximumDepositAmount,
   getMinimumWithdrawalAmount,
   getMaximumWithdrawalAmount,
-  getPlatformDateKey,
   createTransactionId,
   getTransactionByExternalReference,
   publicProfile,
@@ -90,7 +67,6 @@ import {
   issueOtp,
   verifyOtp,
   countRecentOtpRequests,
-  classifyLoginIdentifier,
   countPendingDeposits
 } from "./src/server/db";
 import { verifyTelegramIdToken } from "./src/server/telegramAuth";
@@ -102,6 +78,7 @@ import {
   createPoll,
   getMyPollPositions,
   getPollExposure,
+  getPollBooks,
   getPollLedger,
   getPollSnapshot,
   listPolls,
@@ -110,22 +87,33 @@ import {
   stakeOnPoll,
   subscribeToPollFeed,
   updateDraftPoll,
-  voidPoll
+  voidPoll,
+  createResolution,
+  confirmResolution,
+  finalizeResolution,
+  challengeResolution,
+  cancelResolution,
+  listPollResolutions
 } from "./src/server/polls";
 import { sendPasswordResetCode, sendEmailVerificationCode, isMailConfigured } from "./src/server/mail";
 import { normalizeExternalReference } from "./src/utils/transactionMeta";
-import { migratePreset as migratePresetServer, migrateCardStyle as migrateCardStyleServer, migrateFontFamily as migrateFontFamilyServer, sanitizeSiteConfig as sanitizeSiteConfigServer } from "./src/utils/themeTokens";
+import {
+  migratePreset as migratePresetServer,
+  migrateCardStyle as migrateCardStyleServer,
+  migrateFontFamily as migrateFontFamilyServer,
+  sanitizeSiteConfig as sanitizeSiteConfigServer
+} from "./src/utils/themeTokens";
 
 // Ensure .env is loaded robustly in production iisnode and custom hosting environments (like SmarterASP)
 const envFiles = [".env", "env.txt", "env", ".env.local"];
 const searchPaths: string[] = [];
 
 // 1. Process CWD paths
-envFiles.forEach(f => searchPaths.push(path.resolve(process.cwd(), f)));
+envFiles.forEach((f) => searchPaths.push(path.resolve(process.cwd(), f)));
 
 // 2. Relative to __dirname
 if (typeof __dirname !== "undefined") {
-  envFiles.forEach(f => {
+  envFiles.forEach((f) => {
     searchPaths.push(path.resolve(__dirname, f));
     searchPaths.push(path.resolve(__dirname, "..", f));
     searchPaths.push(path.resolve(__dirname, "../..", f));
@@ -134,7 +122,7 @@ if (typeof __dirname !== "undefined") {
   // 3. Traversing up parent folders (up to 5 levels)
   let currentDir = __dirname;
   for (let i = 0; i < 5; i++) {
-    envFiles.forEach(f => {
+    envFiles.forEach((f) => {
       const p = path.resolve(currentDir, f);
       if (!searchPaths.includes(p)) {
         searchPaths.push(p);
@@ -164,7 +152,9 @@ for (const p of searchPaths) {
 }
 
 if (!loadedEnv) {
-  console.warn(`[Env Loader] WARNING: No environment configuration file found in any searched locations: ${JSON.stringify(searchPaths.slice(0, 10))}...`);
+  console.warn(
+    `[Env Loader] WARNING: No environment configuration file found in any searched locations: ${JSON.stringify(searchPaths.slice(0, 10))}...`
+  );
 }
 
 const app = express();
@@ -181,12 +171,6 @@ app.use(express.json({ limit: "1mb" }));
 // IISNode provides PORT (often a named pipe). Keep 3000 only for local development.
 const PORT = process.env.PORT || 3000;
 let databaseReady = false;
-type DailyCreditRunResult = {
-  status: "completed" | "already-ran";
-  platformDate: string;
-  processed?: number;
-};
-let dailyCreditRunner: ((reason: string) => Promise<DailyCreditRunResult>) | null = null;
 const processStartedAt = Date.now();
 const PAYMENT_GATEWAY_URL = process.env.PAYMENT_GATEWAY_URL?.replace(/\/$/, "") || "https://zulupay.org";
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 12_000);
@@ -336,7 +320,11 @@ class ProviderBusyError extends Error {
   }
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = UPSTREAM_TIMEOUT_MS): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = UPSTREAM_TIMEOUT_MS
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -377,7 +365,7 @@ const IMAGE_ORPHAN_PAGE_SIZE = 200;
 // Destroys unreferenced site art older than the grace period so abandoned
 // uploads can't accumulate forever. Fresh drafts and everything referenced by
 // the saved config are always kept.
-const CLOUDINARY_FOLDER = process.env.CLOUDINARY_FOLDER || "rentdue";
+const CLOUDINARY_FOLDER = process.env.CLOUDINARY_FOLDER || "uploads";
 const cloudinaryConfigured = Boolean(
   (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) ||
   process.env.CLOUDINARY_URL
@@ -387,7 +375,7 @@ if (cloudinaryConfigured) {
   cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET,
+    api_secret: process.env.CLOUDINARY_API_SECRET
   });
 } else {
   console.error("[Uploads] No Cloudinary keys — /api/admin/upload will refuse uploads until CLOUDINARY_* is set.");
@@ -445,7 +433,7 @@ async function destroyPublicIds(ids: Iterable<string>): Promise<void> {
 async function collectImageOrphans(): Promise<void> {
   if (!cloudinaryConfigured) return;
   try {
-    const config = await getSiteConfig().catch(() => ({} as any));
+    const config = await getSiteConfig().catch(() => ({}) as any);
     const live = collectCloudinaryIds(config);
     const cutoff = Date.now() - IMAGE_ORPHAN_GRACE_MS;
     let nextCursor: string | undefined = undefined;
@@ -453,7 +441,7 @@ async function collectImageOrphans(): Promise<void> {
       const params: Record<string, unknown> = {
         type: "upload",
         prefix: `${CLOUDINARY_FOLDER}/`,
-        max_results: IMAGE_ORPHAN_PAGE_SIZE,
+        max_results: IMAGE_ORPHAN_PAGE_SIZE
       };
       if (nextCursor) params.next_cursor = nextCursor;
       const page: any = await cloudinary.api.resources(params);
@@ -480,7 +468,8 @@ app.get("/healthz", (_req, res) => {
 });
 
 app.get("/readyz", (_req, res) => {
-  if (!databaseReady) return res.status(503).json({ ok: false, ready: false, message: "Database initialization is still in progress." });
+  if (!databaseReady)
+    return res.status(503).json({ ok: false, ready: false, message: "Database initialization is still in progress." });
   res.json({ ok: true, ready: true });
 });
 
@@ -493,21 +482,17 @@ app.get("/readyz", (_req, res) => {
 // The app is a single page, so there is exactly one indexable URL. Fragments
 // are not separate resources and must not appear in a sitemap.
 const SEO_PUBLIC_PATHS = ["/"];
-
-// The landing page at / carries the marketing copy and the FAQ, and its own
-// meta tags. Only the server-side shell needs a fallback description, used
-// when Site Config has not set one yet.
-const SEO_DESCRIPTION = "Rent a trading strategy for a fixed term and earn daily returns. Track earnings, complete tasks, earn referral rewards and withdraw via mobile money or USDT.";
 const SEO_SHARE_IMAGE = "/seo-share-image";
 
-function seoTitle(brand: string): string {
-  return `${brand} | Rent a strategy, earn daily returns`;
-}
-
 function getPublicBaseUrl(req: express.Request): string {
-  const configured = String(process.env.APP_URL || process.env.VITE_APP_URL || "").trim().replace(/\/$/, "");
+  const configured = String(process.env.APP_URL || process.env.VITE_APP_URL || "")
+    .trim()
+    .replace(/\/$/, "");
   if (/^https?:\/\//i.test(configured) && !/MY_APP_URL/i.test(configured)) return configured;
-  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim() || "https";
+  const proto =
+    String(req.headers["x-forwarded-proto"] || req.protocol || "https")
+      .split(",")[0]
+      .trim() || "https";
   return `${proto}://${req.get("host") || "localhost:3000"}`.replace(/\/$/, "");
 }
 
@@ -519,74 +504,6 @@ function escapeSeoHtml(value: unknown): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
-
-function formatSeoUgx(_value: unknown): string {
-  return "0";
-}
-
-async function getSeoData(): Promise<{ brand: string; description: string; items: any[]; config: any }> {
-  try {
-    const config = await getSiteConfig().catch(() => ({} as any));
-    const brand = String((config as any)?.brandName || "").trim() || "RENTDUE";
-    // Placeholder format: fixed corporate description until final copy lands.
-    // Products stay hidden behind auth — no catalog fetch here by design.
-    const description = String(config?.seoDescription || "").trim() || SEO_DESCRIPTION;
-    return { brand, description, items: [], config: config || {} };
-  } catch {
-    return {
-      brand: "RENTDUE",
-      description: SEO_DESCRIPTION,
-      items: [],
-      config: {},
-    };
-  }
-}
-
-function seoShell(opts: {
-  brand: string;
-  title: string;
-  description: string;
-  canonical: string;
-  image: string;
-  jsonLd?: unknown;
-  body: string;
-  activePath: string;
-}): string {
-  const nav = (path: string, label: string) =>
-    `<a href="${path}"${path === opts.activePath ? ' aria-current="page"' : ""}>${label}</a>`;
-  const jsonLdTag = opts.jsonLd
-    ? `<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, "\\u003c")}</script>`
-    : "";
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escapeSeoHtml(opts.title)}</title>
-<meta name="description" content="${escapeSeoHtml(opts.description)}" />
-<meta name="robots" content="index, follow, max-image-preview:large" />
-<link rel="canonical" href="${escapeSeoHtml(opts.canonical)}" />
-<meta property="og:type" content="website" />
-<meta property="og:url" content="${escapeSeoHtml(opts.canonical)}" />
-<meta property="og:site_name" content="${escapeSeoHtml(opts.brand)}" />
-<meta property="og:title" content="${escapeSeoHtml(opts.title)}" />
-<meta property="og:description" content="${escapeSeoHtml(opts.description)}" />
-<meta property="og:image" content="${escapeSeoHtml(opts.image)}" />
-<meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="${escapeSeoHtml(opts.title)}" />
-<meta name="twitter:description" content="${escapeSeoHtml(opts.description)}" />
-<meta name="twitter:image" content="${escapeSeoHtml(opts.image)}" />
-${jsonLdTag}
-<style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#0f172a;background:#f8fafc}a{color:#0e7490}header,footer{background:#020617;color:#e2e8f0}header a,footer a{color:#e2e8f0}.wrap{max-width:760px;margin:0 auto;padding:20px 16px}nav{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}nav a[aria-current=page]{font-weight:700;text-decoration:underline}.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin:12px 0}h1{font-size:28px;line-height:1.2}h2{font-size:20px;margin-top:26px}.muted{color:#475569}.cta{display:inline-block;background:#0e7490;color:#fff!important;padding:10px 18px;border-radius:999px;text-decoration:none;font-weight:700}details.card summary{cursor:pointer;font-weight:600}ul.tick{padding-left:18px}</style>
-</head>
-<body>
-<header><div class="wrap"><nav>${nav("/faq", "FAQ")}<a href="/">Open app</a></nav></div></header>
-<main class="wrap">${opts.body}</main>
-<footer><div class="wrap"><p class="muted" style="color:#94a3b8">${escapeSeoHtml(opts.brand)}: ${escapeSeoHtml(SEO_DESCRIPTION)}</p><nav><a href="/faq">FAQ</a><a href="/">Open app</a></nav></div></footer>
-</body>
-</html>`;
-}
-
 
 // Private surfaces must never be indexed.
 app.use((req, res, next) => {
@@ -601,7 +518,17 @@ app.get("/robots.txt", (req, res) => {
   res.type("text/plain").send(
     // Only the app root is indexable: it is the one page, and the FAQ is a
     // section on it. /faq and /welcome are redirects and are not listed.
-    ["User-agent: *", "Allow: /", "Disallow: /api/", "Disallow: /admin/", "Disallow: /products", "Disallow: /product/", "", `Sitemap: ${base}/sitemap.xml`, ""].join("\n")
+    [
+      "User-agent: *",
+      "Allow: /",
+      "Disallow: /api/",
+      "Disallow: /admin/",
+      "Disallow: /products",
+      "Disallow: /product/",
+      "",
+      `Sitemap: ${base}/sitemap.xml`,
+      ""
+    ].join("\n")
   );
 });
 
@@ -611,12 +538,19 @@ app.get("/sitemap.xml", async (req, res) => {
     const today = new Date().toISOString().split("T")[0];
     // Catalog intentionally excluded — products live behind authentication.
     const urls = SEO_PUBLIC_PATHS.map((p) => ({ loc: `${base}${p}`, changefreq: "weekly", priority: "0.7" }));
-    res.type("application/xml").send(
-      `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${escapeSeoHtml(u.loc)}</loc><lastmod>${today}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`).join("")}</urlset>`
-    );
+    res
+      .type("application/xml")
+      .send(
+        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${escapeSeoHtml(u.loc)}</loc><lastmod>${today}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`).join("")}</urlset>`
+      );
   } catch (err) {
     logError("[SEO] sitemap failed:", err);
-    res.status(500).type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>`);
+    res
+      .status(500)
+      .type("application/xml")
+      .send(
+        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>`
+      );
   }
 });
 
@@ -635,9 +569,7 @@ app.get("/seo-share-image", async (req, res) => {
 
     let target: URL;
     try {
-      const normalizedLogo = logo
-        .replace("github.com/", "raw.githubusercontent.com/")
-        .replace("/blob/", "/");
+      const normalizedLogo = logo.replace("github.com/", "raw.githubusercontent.com/").replace("/blob/", "/");
       target = new URL(normalizedLogo, base);
       if (target.hostname === "res.cloudinary.com" && target.pathname.includes("/upload/")) {
         target.pathname = target.pathname.replace("/upload/", "/upload/f_png,w_1200,h_630,c_pad,b_rgb:071321/");
@@ -684,33 +616,6 @@ app.get("/how-it-works", (_req, res) => {
 app.get("/faq", (_req, res) => {
   res.redirect(301, "/#faq");
 });
-function isValidDailyCreditJobRequest(req: express.Request): boolean {
-  const expected = String(process.env.DAILY_CREDIT_JOB_SECRET || "");
-  const provided = String(req.query.key || req.headers["x-daily-credit-secret"] || "");
-  if (!expected || !provided) return false;
-  const expectedBytes = Buffer.from(expected);
-  const providedBytes = Buffer.from(provided);
-  return expectedBytes.length === providedBytes.length && timingSafeEqual(expectedBytes, providedBytes);
-}
-
-// Optional hosting scheduler hook. It is protected and idempotent, so a host
-// can call it periodically without relying on the Node process staying alive
-// at exactly midnight.
-app.get("/api/jobs/daily-credit", async (req, res) => {
-  if (!isValidDailyCreditJobRequest(req)) {
-    return res.status(401).json({ error: "Invalid daily credit job secret." });
-  }
-  if (!dailyCreditRunner) {
-    return res.status(503).json({ error: "Daily credit worker is not ready." });
-  }
-  try {
-    res.json(await dailyCreditRunner("External"));
-  } catch (error: any) {
-    logError("[Daily Credit Job] External run failed:", error);
-    res.status(500).json({ error: "Daily credit job failed." });
-  }
-});
-
 const PHONE_PATTERN = /^\d{9,10}$/;
 // Countries the register form offers. Anything else is ignored and the account
 // falls back to the phone-shape currency rule.
@@ -741,7 +646,12 @@ function logError(label: string, err: unknown) {
 
 function sanitizeErrorMessage(err: unknown, fallback: string): string {
   const msg = String((err as any)?.message || fallback).toLowerCase();
-  if (msg.includes("db is not connected") || msg.includes("database") || msg.includes("econnrefused") || msg.includes("timeout")) {
+  if (
+    msg.includes("db is not connected") ||
+    msg.includes("database") ||
+    msg.includes("econnrefused") ||
+    msg.includes("timeout")
+  ) {
     return "Service temporarily unavailable. Please try again.";
   }
   if (msg.includes("duplicate") || msg.includes("already exists") || msg.includes("unique")) {
@@ -780,7 +690,9 @@ function adminSessionSecret(config: any): string {
 }
 
 function signAdminSession(phone: string, secret: string): string {
-  const payload = Buffer.from(JSON.stringify({ phone, exp: Math.floor(Date.now() / 1000) + ADMIN_SESSION_TTL_SECONDS })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ phone, exp: Math.floor(Date.now() / 1000) + ADMIN_SESSION_TTL_SECONDS })
+  ).toString("base64url");
   const signature = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
@@ -792,9 +704,27 @@ function validAdminSignature(payload: string, signature: string, secret: string)
 }
 
 function signUserSession(phone: string, secret: string): string {
-  const payload = Buffer.from(JSON.stringify({ phone, exp: Math.floor(Date.now() / 1000) + USER_SESSION_TTL_SECONDS })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ phone, exp: Math.floor(Date.now() / 1000) + USER_SESSION_TTL_SECONDS })
+  ).toString("base64url");
   const signature = createHmac("sha256", secret).update(`user:${payload}`).digest("base64url");
   return `${payload}.${signature}`;
+}
+
+// The session is HttpOnly in all cases. Add Secure whenever the request
+// arrived over HTTPS (directly or through the proxy), so the cookie is never
+// sent in clear on a TLS-terminated deployment.
+function userSessionCookie(value: string, maxAgeSeconds: number, secure: boolean): string {
+  return `${USER_SESSION_COOKIE}=${encodeURIComponent(value)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure ? "; Secure" : ""}`;
+}
+
+function isSecureRequest(req: express.Request): boolean {
+  return (
+    req.secure ||
+    String(req.headers["x-forwarded-proto"] || "")
+      .split(",")[0]
+      .trim() === "https"
+  );
 }
 
 async function getAuthenticatedUserPhone(req: express.Request): Promise<string | null> {
@@ -821,13 +751,19 @@ async function getAuthenticatedUserPhone(req: express.Request): Promise<string |
 // disagree with the middleware about what counts as an admin session.
 async function getAuthenticatedAdminPhone(req: express.Request): Promise<string | null> {
   try {
-    const token = getCookieValue(req, ADMIN_SESSION_COOKIE) || String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    const token =
+      getCookieValue(req, ADMIN_SESSION_COOKIE) || String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     const [payload, signature] = token.split(".");
     if (!payload || !signature) return null;
     const session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     const config = await getSiteConfig();
     const secret = adminSessionSecret(config);
-    if (!secret || session.phone !== config.adminPhone || Number(session.exp) < Math.floor(Date.now() / 1000) || !validAdminSignature(payload, signature, secret)) {
+    if (
+      !secret ||
+      session.phone !== config.adminPhone ||
+      Number(session.exp) < Math.floor(Date.now() / 1000) ||
+      !validAdminSignature(payload, signature, secret)
+    ) {
       return null;
     }
     return String(session.phone);
@@ -880,16 +816,21 @@ app.post("/api/auth/telegram/link", async (req, res) => {
   if (!clientId) return res.status(503).json({ error: "Telegram linking is unavailable." });
   try {
     const config = await getSiteConfig();
-    if (phone === config.adminPhone) return res.status(403).json({ error: "Telegram linking is unavailable for admin accounts." });
+    if (phone === config.adminPhone)
+      return res.status(403).json({ error: "Telegram linking is unavailable for admin accounts." });
     const profile = await getUserProfile(phone);
     if (!profile || profile.locked) return res.status(403).json({ error: "This account cannot link Telegram." });
     const identity = await verifyTelegramIdToken(req.body?.id_token, clientId);
     const result = await linkTelegramAccount(phone, identity.id);
-    if (result === "conflict") return res.status(409).json({ error: "This account or Telegram profile is already linked." });
+    if (result === "conflict")
+      return res.status(409).json({ error: "This account or Telegram profile is already linked." });
     res.json({ success: true, linked: true });
   } catch (error: any) {
     const status = Number(error?.statusCode) || 400;
-    res.status(status).json({ error: status === 503 ? "Telegram linking is unavailable." : error.message || "Telegram link could not be verified." });
+    res.status(status).json({
+      error:
+        status === 503 ? "Telegram linking is unavailable." : error.message || "Telegram link could not be verified."
+    });
   }
 });
 
@@ -901,14 +842,21 @@ app.post("/api/auth/telegram/login", async (req, res) => {
     const profile = await getUserProfileByTelegramId(identity.id);
     if (!profile || profile.locked) return res.status(401).json({ error: "Please create an account first." });
     const config = await getSiteConfig();
-    if (profile.phone === config.adminPhone) return res.status(403).json({ error: "Telegram sign-in is unavailable for admin accounts." });
+    if (profile.phone === config.adminPhone)
+      return res.status(403).json({ error: "Telegram sign-in is unavailable for admin accounts." });
     const secret = adminSessionSecret(config);
     if (!secret) return res.status(503).json({ error: "Sign-in is temporarily unavailable." });
-    res.setHeader("Set-Cookie", `${USER_SESSION_COOKIE}=${encodeURIComponent(signUserSession(profile.phone, secret))}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${USER_SESSION_TTL_SECONDS}`);
+    res.setHeader(
+      "Set-Cookie",
+      userSessionCookie(signUserSession(profile.phone, secret), USER_SESSION_TTL_SECONDS, isSecureRequest(req))
+    );
     res.json({ success: true, profile: publicProfile(profile) });
   } catch (error: any) {
     const status = Number(error?.statusCode) || 400;
-    res.status(status).json({ error: status === 503 ? "Telegram sign-in is unavailable." : error.message || "Telegram sign-in could not be verified." });
+    res.status(status).json({
+      error:
+        status === 503 ? "Telegram sign-in is unavailable." : error.message || "Telegram sign-in could not be verified."
+    });
   }
 });
 
@@ -927,8 +875,8 @@ app.get("/api/auth/session", async (req, res) => {
   }
 });
 
-app.post("/api/auth/logout", (_req, res) => {
-  res.setHeader("Set-Cookie", `${USER_SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
+app.post("/api/auth/logout", (req, res) => {
+  res.setHeader("Set-Cookie", userSessionCookie("", 0, isSecureRequest(req)));
   res.json({ success: true });
 });
 
@@ -961,19 +909,26 @@ function hashCode(code: string): string {
 }
 
 function clientIp(req: express.Request): string {
-  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  const forwarded = String(req.headers["x-forwarded-for"] || "")
+    .split(",")[0]
+    .trim();
   return forwarded || req.ip || "unknown";
 }
 
 app.post("/api/auth/password-reset/request", async (req, res) => {
-  const email = String(req.body?.email || "").trim().toLowerCase();
+  const email = String(req.body?.email || "")
+    .trim()
+    .toLowerCase();
 
   // The same 202 is returned for a malformed address as for an unknown one.
   // Anything else tells a caller which addresses are worth guessing at.
   const acknowledged = {
     success: true,
     status: "SENT",
-    message: "If that email matches a verified account, a reset code is on its way. It expires in " + OTP_TTL_MINUTES + " minutes."
+    message:
+      "If that email matches a verified account, a reset code is on its way. It expires in " +
+      OTP_TTL_MINUTES +
+      " minutes."
   };
 
   if (!EMAIL_PATTERN.test(email) || email.length > 254) {
@@ -1020,7 +975,9 @@ app.post("/api/auth/password-reset/request", async (req, res) => {
     // but a delivery failure is not allowed to change the response.
     const delivered = await sendPasswordResetCode(email, code, OTP_TTL_MINUTES);
     if (!delivered) {
-      console.warn(`[Auth] Reset code for ${email} could not be delivered; the code remains valid for ${OTP_TTL_MINUTES} minutes if the user retries.`);
+      console.warn(
+        `[Auth] Reset code for ${email} could not be delivered; the code remains valid for ${OTP_TTL_MINUTES} minutes if the user retries.`
+      );
     }
 
     return res.status(202).json(acknowledged);
@@ -1031,7 +988,9 @@ app.post("/api/auth/password-reset/request", async (req, res) => {
 });
 
 app.post("/api/auth/password-reset/confirm", async (req, res) => {
-  const email = String(req.body?.email || "").trim().toLowerCase();
+  const email = String(req.body?.email || "")
+    .trim()
+    .toLowerCase();
   const code = String(req.body?.code || "").trim();
   const password = req.body?.password;
 
@@ -1084,7 +1043,9 @@ app.post("/api/auth/verify-email/request", async (req, res) => {
   const phone = await getAuthenticatedUserPhone(req);
   if (!phone) return res.status(401).json({ error: "Please sign in again." });
 
-  const email = String(req.body?.email || "").trim().toLowerCase();
+  const email = String(req.body?.email || "")
+    .trim()
+    .toLowerCase();
   if (!EMAIL_PATTERN.test(email) || email.length > 254) {
     return res.status(400).json({ error: "Enter a valid email address." });
   }
@@ -1131,7 +1092,9 @@ app.post("/api/auth/verify-email/confirm", async (req, res) => {
   const phone = await getAuthenticatedUserPhone(req);
   if (!phone) return res.status(401).json({ error: "Please sign in again." });
 
-  const email = String(req.body?.email || "").trim().toLowerCase();
+  const email = String(req.body?.email || "")
+    .trim()
+    .toLowerCase();
   const code = String(req.body?.code || "").trim();
   if (!EMAIL_PATTERN.test(email) || !/^\d{4,8}$/.test(code)) {
     return res.status(400).json({ error: "Enter the code from your email." });
@@ -1164,18 +1127,26 @@ app.post("/api/auth/register", async (req, res) => {
   // reset code is delivered to.
   const emailInput = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
 
-  if (!normalizedPhone || typeof password !== "string") {
-    return res.status(400).json({ error: "Phone number and password are required." });
+  if (!emailInput || !EMAIL_PATTERN.test(emailInput) || emailInput.length > 254) {
+    return res.status(400).json({ error: "Enter a valid email address." });
   }
 
-  if (!PHONE_PATTERN.test(normalizedPhone)) {
+  const avatarInput = typeof req.body?.avatarUrl === "string" ? req.body.avatarUrl.trim().slice(0, 512) : "";
+  if (avatarInput && !/^(https?:\/\/|\/)/i.test(avatarInput)) {
+    return res.status(400).json({ error: "Enter a valid avatar URL." });
+  }
+
+  if (normalizedPhone && !PHONE_PATTERN.test(normalizedPhone)) {
     return res.status(400).json({ error: "Phone number must contain 9 or 10 digits." });
+  }
+
+  if (typeof password !== "string") {
+    return res.status(400).json({ error: "Password is required." });
   }
 
   if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
     return res.status(400).json({ error: "Password must be between 8 and 128 characters." });
   }
-
 
   if (password !== confirmPassword) {
     return res.status(400).json({ error: "Passwords do not match." });
@@ -1183,10 +1154,6 @@ app.post("/api/auth/register", async (req, res) => {
 
   if (inviteCode !== undefined && (typeof inviteCode !== "string" || inviteCode.trim().length > 32)) {
     return res.status(400).json({ error: "The referral code is invalid." });
-  }
-
-  if (emailInput && (!EMAIL_PATTERN.test(emailInput) || emailInput.length > 254)) {
-    return res.status(400).json({ error: "Enter a valid email address." });
   }
 
   // Optional Telegram binding: the register pill hands over the OIDC id_token
@@ -1201,23 +1168,32 @@ app.post("/api/auth/register", async (req, res) => {
       telegramId = identity.id;
     } catch (error: any) {
       const detail = String(error?.message || "").toLowerCase();
-      if (detail.includes("expired")) return res.status(400).json({ error: "Telegram verification expired. Tap the pill to reconnect." });
+      if (detail.includes("expired"))
+        return res.status(400).json({ error: "Telegram verification expired. Tap the pill to reconnect." });
       return res.status(400).json({ error: "Telegram verification failed. Please try again." });
     }
   }
 
+  // Phone is optional: the account keeps an internal key when the user does not
+  // want to give a number at registration. The number is asked for on the
+  // deposit and withdraw screens, where the money actually moves.
+  const accountPhone = normalizedPhone || `acct_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
   try {
     if (telegramId) {
       const config = await getSiteConfig();
-      if (normalizedPhone === config.adminPhone) return res.status(403).json({ error: "Telegram sign-in is unavailable for admin accounts." });
+      if (accountPhone === config.adminPhone)
+        return res.status(403).json({ error: "Telegram sign-in is unavailable for admin accounts." });
       // Check A — Telegram ID: catches the same-Telegram-different-phones
       // edge case (only the Telegram owner can trigger this).
       const telegramTaken = await getUserProfileByTelegramId(telegramId);
-      if (telegramTaken) return res.status(409).json({ error: "This Telegram account is already connected. Please log in." });
+      if (telegramTaken)
+        return res.status(409).json({ error: "This Telegram account is already connected. Please log in." });
       // Check B — phone: the user typed this number themselves, so naming it
       // discloses nothing.
-      const phoneTaken = await getUserProfile(normalizedPhone);
-      if (phoneTaken) return res.status(409).json({ error: "An account with this phone number already exists. Please log in." });
+      const phoneTaken = normalizedPhone ? await getUserProfile(normalizedPhone) : null;
+      if (phoneTaken)
+        return res.status(409).json({ error: "An account with this phone number already exists. Please log in." });
     }
     // A duplicate email is reported as such rather than as a duplicate phone:
     // the user typed the address, so naming it discloses nothing they did not
@@ -1229,10 +1205,11 @@ app.post("/api/auth/register", async (req, res) => {
       }
     }
     const { success, profile } = await registerUserProfile({
-      phone: normalizedPhone,
+      phone: accountPhone,
       passwordHash: password, // Store password safely for live demo validation
       username: displayName || undefined, // blank falls back to auto User_XXXX
       email: emailInput || undefined,
+      avatarUrl: avatarInput || undefined,
       referredByCode: inviteCode ? inviteCode.trim() : "",
       telegramId: telegramId || undefined,
       countryCode: REGISTRATION_COUNTRIES.has(countryCode) ? countryCode : null
@@ -1260,14 +1237,20 @@ app.post("/api/auth/register", async (req, res) => {
 
 // Login
 app.post("/api/auth/login", async (req, res) => {
-  const { phone, password } = req.body;
+  const { phone, email, password } = req.body;
   const normalizedPhone = normalizePhone(phone);
-  
-  if (!normalizedPhone || typeof password !== "string" || password.length === 0) {
-    return res.status(400).json({ error: "Enter your phone number and password." });
+  const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  const identifier = normalizedEmail || normalizedPhone;
+
+  if (!identifier || typeof password !== "string" || password.length === 0) {
+    return res.status(400).json({ error: "Enter your email and password." });
   }
 
-  if (!PHONE_PATTERN.test(normalizedPhone)) {
+  if (normalizedEmail) {
+    if (!EMAIL_PATTERN.test(normalizedEmail) || normalizedEmail.length > 254) {
+      return res.status(400).json({ error: "Enter a valid email address." });
+    }
+  } else if (!PHONE_PATTERN.test(normalizedPhone)) {
     return res.status(400).json({ error: "Phone number must contain 9 or 10 digits." });
   }
 
@@ -1276,16 +1259,27 @@ app.post("/api/auth/login", async (req, res) => {
   }
 
   try {
-    const profile = await loginUser(normalizedPhone, password);
+    const profile = await loginUser(identifier, password);
     if (!profile) {
-      return res.status(401).json({ success: false, error: "Phone number or password is incorrect." });
+      // Say why the attempt failed in the server log without quoting the
+      // identifier itself, so a real sign-in problem is not silent.
+      console.warn(`[Login] Refused sign-in for ${normalizedEmail ? "an email" : "a phone"} identifier.`);
+      return res.status(401).json({
+        success: false,
+        error: normalizedEmail ? "Email or password is incorrect." : "Phone number or password is incorrect."
+      });
     }
     const config = await getSiteConfig();
     const secret = adminSessionSecret(config);
     if (!secret) {
-      return res.status(503).json({ error: "Sign-in is temporarily unavailable because secure session configuration is missing." });
+      return res
+        .status(503)
+        .json({ error: "Sign-in is temporarily unavailable because secure session configuration is missing." });
     }
-    res.setHeader("Set-Cookie", `${USER_SESSION_COOKIE}=${encodeURIComponent(signUserSession(normalizedPhone, secret))}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${USER_SESSION_TTL_SECONDS}`);
+    res.setHeader(
+      "Set-Cookie",
+      userSessionCookie(signUserSession(profile.phone, secret), USER_SESSION_TTL_SECONDS, isSecureRequest(req))
+    );
     res.json({ success: true, profile: publicProfile(profile) });
   } catch (error: any) {
     logError("Login Error:", error);
@@ -1296,7 +1290,7 @@ app.post("/api/auth/login", async (req, res) => {
 
 // Update Profile
 app.post("/api/auth/profile", async (req, res) => {
-  const { username, operator, customPhone, usdtAddress, newPassword } = req.body;
+  const { username, operator, usdtAddress, newPassword } = req.body;
 
   const authenticatedPhone = await getAuthenticatedUserPhone(req);
   if (!authenticatedPhone) {
@@ -1304,7 +1298,7 @@ app.post("/api/auth/profile", async (req, res) => {
   }
   const phone = authenticatedPhone;
 
-  if (!username || !operator || !customPhone) {
+  if (!username || !operator) {
     return res.status(400).json({ error: "Missing updated profile parameters." });
   }
 
@@ -1314,7 +1308,9 @@ app.post("/api/auth/profile", async (req, res) => {
   // the address clears the flag again (see updateUserProfile).
   let emailUpdate: string | null | undefined;
   if (req.body?.email !== undefined) {
-    const raw = String(req.body.email || "").trim().toLowerCase();
+    const raw = String(req.body.email || "")
+      .trim()
+      .toLowerCase();
     if (!raw) {
       emailUpdate = null;
     } else if (!EMAIL_PATTERN.test(raw) || raw.length > 254) {
@@ -1324,13 +1320,25 @@ app.post("/api/auth/profile", async (req, res) => {
     }
   }
 
+  // The avatar is a URL (a DiceBear SVG by default, or whatever the user picked).
+  // Blank clears it, which lets the email default take over on the next save.
+  let avatarUpdate: string | undefined;
+  if (req.body?.avatarUrl !== undefined) {
+    const raw = String(req.body.avatarUrl || "").trim();
+    if (raw && !/^(https?:\/\/|\/)/i.test(raw)) {
+      return res.status(400).json({ error: "Enter an image URL that starts with http(s)://" });
+    }
+    avatarUpdate = raw.slice(0, 512);
+  }
+
   try {
     const profile = await updateUserProfile(phone.trim(), {
       username: username.trim(),
       operator,
       usdtAddress,
       ...(newPassword ? { password: newPassword } : {}),
-      ...(emailUpdate !== undefined ? { email: emailUpdate } : {})
+      ...(emailUpdate !== undefined ? { email: emailUpdate } : {}),
+      ...(avatarUpdate !== undefined ? { avatarUrl: avatarUpdate } : {})
     } as any);
     res.json({ success: true, profile: publicProfile(profile) });
   } catch (error: any) {
@@ -1348,6 +1356,28 @@ app.post("/api/auth/profile", async (req, res) => {
   }
 });
 
+// Change only the avatar. The full profile form also saves it, but the profile
+// page needs a one-tap save that cannot disturb the payout or password fields.
+app.post("/api/auth/avatar", async (req, res) => {
+  const authenticatedPhone = await getAuthenticatedUserPhone(req);
+  if (!authenticatedPhone) {
+    return res.status(401).json({ error: "Please sign in before changing your avatar." });
+  }
+  const raw = String(req.body?.avatarUrl || "")
+    .trim()
+    .slice(0, 512);
+  if (raw && !/^(https?:\/\/|\/)/i.test(raw)) {
+    return res.status(400).json({ error: "Enter an image URL that starts with http(s)://" });
+  }
+  try {
+    const profile = await updateUserProfile(authenticatedPhone, { avatarUrl: raw });
+    res.json({ success: true, profile: publicProfile(profile) });
+  } catch (error: any) {
+    logError("Avatar Update Error:", error);
+    res.status(400).json({ error: error.message || "The avatar could not be saved." });
+  }
+});
+
 // Fetch Profile details
 app.get("/api/profile/:phone", async (req, res) => {
   try {
@@ -1356,7 +1386,6 @@ app.get("/api/profile/:phone", async (req, res) => {
     if (!authenticatedPhone || authenticatedPhone !== phone) {
       return res.status(401).json({ error: "Please sign in again to view this profile." });
     }
-    await ensureUserDailyYields(phone);
     const profile = await getUserProfile(phone);
     res.json(publicProfile(profile));
   } catch (error: any) {
@@ -1480,7 +1509,8 @@ app.post("/api/polls/:id/stake", async (req, res) => {
     if (!phone) return res.status(401).json({ error: "Sign in before staking." });
     const { outcomeKey, amount, clientRequestId } = req.body || {};
     const poll = await stakeOnPoll({ phone, pollId: req.params.id, outcomeKey, amount, clientRequestId });
-    res.json({ success: true, poll });
+    const profile = await getUserProfile(phone);
+    res.json({ success: true, poll, balance: profile ? Number(profile.points) || 0 : undefined });
   } catch (error: any) {
     const response = pollErrorResponse(error, "The stake could not be placed.");
     res.status(response.status).json(response.body);
@@ -1508,118 +1538,6 @@ app.delete("/api/polls/:id/vote", async (req, res) => {
   } catch (error: any) {
     const response = pollErrorResponse(error, "The vote could not be cleared.");
     res.status(response.status).json(response.body);
-  }
-});
-
-// ================= ITEMS & SUBSCRIPTIONS ENDPOINTS =================
-
-// Get catalog subscription items
-app.get("/api/items", async (req, res) => {
-  try {
-    const items = await getSubscriptionItems();
-    res.json(items);
-  } catch (error: any) {
-    logError("Get items error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Get user active subscriptions nodes
-app.get("/api/subscriptions/:phone", async (req, res) => {
-  try {
-    const phone = normalizePhone(req.params.phone);
-    const authenticatedPhone = await getAuthenticatedUserPhone(req);
-    if (!authenticatedPhone || authenticatedPhone !== phone) {
-      return res.status(401).json({ error: "Please sign in again to view your positions." });
-    }
-    await ensureUserDailyYields(phone);
-    const list = await getUserSubscriptions(phone);
-    res.json(list);
-  } catch (error: any) {
-    logError("Get subs error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Activate / purchase subscription item
-app.post("/api/items/subscribe", async (req, res) => {
-  const { itemId } = req.body;
-  const phone = await getAuthenticatedUserPhone(req);
-
-  if (!phone) {
-    return res.status(401).json({ error: "Please sign in before purchasing a product." });
-  }
-  if (!itemId) {
-    return res.status(400).json({ error: "Missing subscription value itemId." });
-  }
-
-  try {
-    const subNode = await subscribeToItem(phone, itemId);
-    
-    res.json({ success: true, subscription: subNode });
-  } catch (error: any) {
-    logError("Subscription purchase error:", error);
-    res.status(400).json({ error: error.message });
-  }
-});
-
-// Claim accumulated mining points
-app.post("/api/subscriptions/claim", async (req, res) => {
-  const { subId } = req.body;
-  const phone = await getAuthenticatedUserPhone(req);
-
-  if (!phone) {
-    return res.status(401).json({ error: "Please sign in before collecting returns." });
-  }
-  if (!subId) {
-    return res.status(400).json({ error: "Missing subId parameter." });
-  }
-
-  try {
-    const result = await claimDailyReward(subId, phone);
-    res.json(result);
-  } catch (error: any) {
-    logError("Claim reward error:", error);
-    res.status(400).json({ error: error.message });
-  }
-});
-
-// ================= COLLECTIBLES (virtual, off-chain) =================
-
-// Virtual gallery: every finished run owns one keepsake row.
-app.get("/api/collectibles/:phone", async (req, res) => {
-  try {
-    const phone = normalizePhone(req.params.phone);
-    const authenticatedPhone = await getAuthenticatedUserPhone(req);
-    if (!authenticatedPhone || authenticatedPhone !== phone) {
-      return res.status(401).json({ error: "Please sign in again to view your collection." });
-    }
-    const list = await getUserCollectibles(phone);
-    res.json(list);
-  } catch (error: any) {
-    logError("Get collectibles error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Autocredit runs till the cycle is done — this tap completes ownership.
-app.post("/api/collectibles/claim", async (req, res) => {
-  const { subscriptionId } = req.body;
-  const phone = await getAuthenticatedUserPhone(req);
-
-  if (!phone) {
-    return res.status(401).json({ error: "Please sign in before claiming this keepsake." });
-  }
-  if (!subscriptionId) {
-    return res.status(400).json({ error: "Missing subscriptionId parameter." });
-  }
-
-  try {
-    const result = await claimCollectible(phone, subscriptionId);
-    res.json(result);
-  } catch (error: any) {
-    logError("Claim collectible error:", error);
-    res.status(400).json({ error: error.message });
   }
 });
 
@@ -1656,69 +1574,6 @@ app.post("/api/profile/withdraw", async (req, res) => {
   }
 });
 
-// Milestone board endpoints (routes keep the vip-tasks path for compatibility).
-// Progress and rewards are calculated server-side; both endpoints require the
-// signed user session created during login.
-app.get("/api/profile/vip-tasks/:phone", async (req, res) => {
-  const authenticatedPhone = await getAuthenticatedUserPhone(req);
-  if (!authenticatedPhone || authenticatedPhone !== normalizePhone(req.params.phone)) {
-    return res.status(401).json({ error: "Please sign in again to view your milestones." });
-  }
-  try {
-    const board = await getVipTaskboard(req.params.phone);
-    res.json(board);
-  } catch (error: any) {
-    logError("[Milestones] load error:", error);
-    res.status(500).json({ error: error.message || "Unable to load milestones right now." });
-  }
-});
-
-app.post("/api/profile/vip-tasks/claim", async (req, res) => {
-  const { phone, category, taskId } = req.body || {};
-
-  if (!phone || (!category && !taskId)) {
-    return res.status(400).json({ error: "Choose a task or journey stage to claim." });
-  }
-
-  const authenticatedPhone = await getAuthenticatedUserPhone(req);
-  if (!authenticatedPhone || authenticatedPhone !== normalizePhone(phone)) {
-    return res.status(401).json({ error: "Please sign in again before claiming this reward." });
-  }
-
-  try {
-    if (taskId) {
-      const config = await getSiteConfig();
-      const configuredTask = (Array.isArray(config.vipTasks) ? config.vipTasks : [])
-        .find((task: any) => String(task?.id || "") === String(taskId));
-      if (configuredTask?.socialType) {
-        const result = await claimVerifiedVipTask(authenticatedPhone, String(taskId));
-        return res.json(result);
-      }
-      const result = await verifyVipTask(authenticatedPhone, String(taskId));
-      return res.json(result);
-    }
-    const result = await claimTierReward(phone, String(category));
-    res.json(result);
-  } catch (error: any) {
-    logError("Claim milestone error:", error);
-    res.status(400).json({ error: error.message });
-  }
-});
-
-app.post("/api/profile/vip-tasks/verify", async (req, res) => {
-  const { phone, taskId } = req.body || {};
-  const authenticatedPhone = await getAuthenticatedUserPhone(req);
-  if (!authenticatedPhone || authenticatedPhone !== normalizePhone(phone)) {
-    return res.status(401).json({ error: "Please sign in again before verifying a task." });
-  }
-  try {
-    const result = await verifyVipTask(authenticatedPhone, String(taskId || ""));
-    res.json(result);
-  } catch (error: any) {
-    res.status(400).json({ error: error.message || "Unable to verify this task." });
-  }
-});
-
 // Helper to authenticate with the payment gateway API
 // Gateway auth token cache.
 //
@@ -1736,7 +1591,13 @@ let gatewayTokenInFlight: Promise<string> | null = null;
 async function getGatewayToken(): Promise<string> {
   const publicKey = process.env.PAYMENT_PUBLIC_KEY;
   if (!publicKey) {
-    throw new Error(`environment configuration is missing (PAYMENT_PUBLIC_KEY). Env loaded path: "${appliedEnvPath || "None"}". Checked paths: [${searchPaths.slice(0, 10).join(", ")}]. Loaded env keys: ${Object.keys(process.env).filter(k => k.includes("PAYMENT") || k.includes("PORT") || k.includes("APP")).join(", ")}`);
+    throw new Error(
+      `environment configuration is missing (PAYMENT_PUBLIC_KEY). Env loaded path: "${appliedEnvPath || "None"}". Checked paths: [${searchPaths.slice(0, 10).join(", ")}]. Loaded env keys: ${Object.keys(
+        process.env
+      )
+        .filter((k) => k.includes("PAYMENT") || k.includes("PORT") || k.includes("APP"))
+        .join(", ")}`
+    );
   }
 
   if (gatewayTokenCache && gatewayTokenCache.expiresAt > Date.now() + GATEWAY_TOKEN_REFRESH_SKEW_MS) {
@@ -1752,7 +1613,7 @@ async function getGatewayToken(): Promise<string> {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": publicKey
+        Authorization: publicKey
       }
     });
 
@@ -1802,7 +1663,7 @@ async function getGatewayToken(): Promise<string> {
 
 // 1. GATEWAY DEPOSIT / COLLECTION
 app.post("/api/payment/deposit", async (req, res) => {
-  const { amount, operator, depositPhone, type, itemId } = req.body;
+  const { amount, operator, depositPhone } = req.body;
   const depAmt = parseInt(amount);
   const phone = await getAuthenticatedUserPhone(req);
 
@@ -1826,14 +1687,17 @@ app.post("/api/payment/deposit", async (req, res) => {
 
     const zKey = process.env.PAYMENT_SECRET_KEY;
     if (!zKey) {
-      throw new Error(` configuration secret key is missing (PAYMENT_SECRET_KEY). Env loaded path: "${appliedEnvPath || "None"}". Checked paths: [${searchPaths.slice(0, 10).join(", ")}]. Loaded env keys: ${Object.keys(process.env).filter(k => k.includes("PAYMENT") || k.includes("PORT") || k.includes("APP")).join(", ")}`);
+      throw new Error(
+        ` configuration secret key is missing (PAYMENT_SECRET_KEY). Env loaded path: "${appliedEnvPath || "None"}". Checked paths: [${searchPaths.slice(0, 10).join(", ")}]. Loaded env keys: ${Object.keys(
+          process.env
+        )
+          .filter((k) => k.includes("PAYMENT") || k.includes("PORT") || k.includes("APP"))
+          .join(", ")}`
+      );
     }
 
     const token = await getGatewayToken();
-    const rawType = String(type || "").toLowerCase();
-    const trans_id = ["gpu", "product_activation", "subscription"].includes(rawType)
-      ? createTransactionId("RNT")
-      : createTransactionId("DEP");
+    const trans_id = createTransactionId("DEP");
     const webhookUrl = process.env.PAYMENT_WEBHOOK_URL || `${req.protocol}://${req.get("host")}/api/payment/webhook`;
 
     // Persist the pending transaction BEFORE contacting the provider. If the
@@ -1841,26 +1705,28 @@ app.post("/api/payment/deposit", async (req, res) => {
     // local record for the webhook to settle. The previous order (provider
     // first, then save) meant a crash left the user with no local trace of a
     // collection that may have succeeded upstream.
-    await saveTransaction(trans_id, phone, depAmt, type, depositPhone, operator, itemId);
+    await saveTransaction(trans_id, phone, depAmt, "deposit", depositPhone, operator);
 
     let depositRes: Response;
     try {
-      depositRes = await withProviderSlot(operator, () => fetchWithTimeout(`${PAYMENT_GATEWAY_URL}/api/deposit`, {
-        method: "POST",
-        headers: {
-          "Accept": "application/json",
-          "Content-Type": "application/json",
-          "secret_key": zKey,
-          "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          amount: depAmt,
-          phone: depositPhone,
-          trans_id,
-          callback_url: webhookUrl,
-          webhook_url: webhookUrl
+      depositRes = await withProviderSlot(operator, () =>
+        fetchWithTimeout(`${PAYMENT_GATEWAY_URL}/api/deposit`, {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            secret_key: zKey,
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            amount: depAmt,
+            phone: depositPhone,
+            trans_id,
+            callback_url: webhookUrl,
+            webhook_url: webhookUrl
+          })
         })
-      }));
+      );
     } catch (error: any) {
       if (error instanceof ProviderBusyError) {
         // Nothing was sent upstream, so the reservation must be released
@@ -1891,8 +1757,8 @@ app.post("/api/payment/deposit", async (req, res) => {
       // The provider explicitly declined, so release the pending row and refund
       // any reservation instead of leaving it hanging.
       await completeFailedTransaction(trans_id).catch(() => undefined);
-      return res.status(400).json({ 
-        error: depResult.message || depResult.error || `Gateway returned error code: ${depositRes.status}` 
+      return res.status(400).json({
+        error: depResult.message || depResult.error || `Gateway returned error code: ${depositRes.status}`
       });
     }
 
@@ -1910,7 +1776,6 @@ app.post("/api/payment/deposit", async (req, res) => {
       status: "PENDING",
       zuluResponse: depResult
     });
-
   } catch (error: any) {
     logError(" collection error:", error);
     res.status(500).json({ error: error.message });
@@ -1919,7 +1784,7 @@ app.post("/api/payment/deposit", async (req, res) => {
 
 // 1.5 MANUAL/OFFLINE DEPOSIT SUBMISSION
 app.post("/api/manual/deposit", async (req, res) => {
-  const { amount, operator, senderPhone, transId, itemId } = req.body;
+  const { amount, operator, senderPhone, transId } = req.body;
   const depAmt = parseInt(amount);
   const reference = String(transId || "").trim();
   const normalizedReference = normalizeExternalReference(reference);
@@ -1928,7 +1793,14 @@ app.post("/api/manual/deposit", async (req, res) => {
   if (!phone) {
     return res.status(401).json({ error: "Please sign in before submitting a deposit." });
   }
-  if (isNaN(depAmt) || depAmt <= 0 || !operator || !senderPhone || !normalizedReference || normalizedReference.length > 160) {
+  if (
+    isNaN(depAmt) ||
+    depAmt <= 0 ||
+    !operator ||
+    !senderPhone ||
+    !normalizedReference ||
+    normalizedReference.length > 160
+  ) {
     return res.status(400).json({ error: "Please provide a valid amount and transaction reference." });
   }
 
@@ -1943,24 +1815,25 @@ app.post("/api/manual/deposit", async (req, res) => {
       return res.status(400).json({ error: `Maximum deposit is UGX ${maximumDeposit.toLocaleString()}.` });
     }
 
-    const existingTx = await getTransaction(reference) || await getTransactionByExternalReference(normalizedReference, operator);
+    const existingTx =
+      (await getTransaction(reference)) || (await getTransactionByExternalReference(normalizedReference, operator));
     if (existingTx) {
       return res.status(409).json({ error: "This transaction reference has already been submitted." });
     }
 
-    const internalTransactionId = itemId ? createTransactionId("RNT") : createTransactionId("DEP");
+    const internalTransactionId = createTransactionId("DEP");
     // Keep the payer's provider/hash reference as metadata while the local
     // ledger uses the same recognizable ID format as every other transaction.
     await saveTransaction({
       id: internalTransactionId,
       userId: phone,
-      type: itemId ? "product_activation" : "deposit",
+      type: "deposit",
       amount: depAmt,
       currency: "UGX",
       status: "pending",
       paymentMethod: operator,
       phone: senderPhone,
-      itemId: itemId || "",
+      itemId: "",
       operator,
       mode: "manual",
       metadata: { externalReference: reference },
@@ -2027,19 +1900,21 @@ app.post("/api/payment/status", async (req, res) => {
     const token = await getGatewayToken();
     const zKey = process.env.PAYMENT_SECRET_KEY;
 
-    const queryRes = await withProviderSlot(tx.operator || "default", () => fetchWithTimeout(`${PAYMENT_GATEWAY_URL}/api/transaction`, {
-      method: "POST",
-      headers: {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "secret_key": zKey || "",
-        "Authorization": `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        type: tx.type === "withdrawal" ? "withdraw" : "deposit",
-        trans_id
+    const queryRes = await withProviderSlot(tx.operator || "default", () =>
+      fetchWithTimeout(`${PAYMENT_GATEWAY_URL}/api/transaction`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          secret_key: zKey || "",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          type: tx.type === "withdrawal" ? "withdraw" : "deposit",
+          trans_id
+        })
       })
-    }));
+    );
 
     const bodyText = await queryRes.text();
     let zuluTx: any = {};
@@ -2053,13 +1928,7 @@ app.post("/api/payment/status", async (req, res) => {
 
     if (status === "SUCCESSFUL") {
       if (tx.type === "deposit") {
-        const updatedProfile = await completeSuccessfulDeposit(
-          tx.userId,
-          tx.amount,
-          tx.phone,
-          tx.operator,
-          trans_id
-        );
+        const updatedProfile = await completeSuccessfulDeposit(tx.userId, tx.amount, tx.phone, tx.operator, trans_id);
         return res.json({
           success: true,
           status: "SUCCESSFUL",
@@ -2073,20 +1942,7 @@ app.post("/api/payment/status", async (req, res) => {
           profile: publicProfile(updatedProfile)
         });
       } else {
-        const subNode = await completeSuccessfulGpuActivation(
-          tx.userId,
-          tx.itemId,
-          trans_id,
-          tx.phone,
-          tx.operator,
-          tx.amount
-        );
-
-        return res.json({
-          success: true,
-          status: "SUCCESSFUL",
-          subscription: subNode
-        });
+        console.warn(`[Payment] Ignoring unsupported transaction type ${tx.type} for ${trans_id}.`);
       }
     } else if (status === "FAILED") {
       await completeFailedTransaction(trans_id);
@@ -2100,7 +1956,6 @@ app.post("/api/payment/status", async (req, res) => {
       success: true,
       status: "PENDING"
     });
-
   } catch (error: any) {
     logError("Webhook status check error:", error);
     res.status(500).json({ error: error.message });
@@ -2110,7 +1965,9 @@ app.post("/api/payment/status", async (req, res) => {
 // 3. GATEWAY WITHDRAW / DISBURSEMENT
 app.post("/api/payment/withdraw", async (req, res) => {
   const phone = normalizePhone(req.body?.phone);
-  const operator = String(req.body?.operator || "").trim().toUpperCase();
+  const operator = String(req.body?.operator || "")
+    .trim()
+    .toUpperCase();
   const withdrawPhone = typeof req.body?.withdrawPhone === "string" ? req.body.withdrawPhone.trim() : "";
   const withAmt = Number(req.body?.amount);
   const authenticatedPhone = await getAuthenticatedUserPhone(req);
@@ -2118,7 +1975,13 @@ app.post("/api/payment/withdraw", async (req, res) => {
   if (!authenticatedPhone || authenticatedPhone !== phone) {
     return res.status(401).json({ error: "Please sign in again before requesting a withdrawal." });
   }
-  if (!PHONE_PATTERN.test(phone) || !Number.isInteger(withAmt) || withAmt <= 0 || !["MTN", "AIRTEL", "USDT"].includes(operator) || !withdrawPhone) {
+  if (
+    !phone ||
+    !Number.isInteger(withAmt) ||
+    withAmt <= 0 ||
+    !["MTN", "AIRTEL", "USDT"].includes(operator) ||
+    !withdrawPhone
+  ) {
     return res.status(400).json({ error: "Missing payout parameters. Enter a valid withdrawal amount." });
   }
 
@@ -2133,17 +1996,15 @@ app.post("/api/payment/withdraw", async (req, res) => {
       return res.status(400).json({ error: `Maximum withdrawal is UGX ${maximumWithdrawal.toLocaleString()}.` });
     }
 
-    const activeSubscriptions = await getUserSubscriptions(phone);
-    if (!activeSubscriptions.some((subscription) => subscription.status === "active")) {
-      return res.status(400).json({ error: "You must have an active product subscription to withdraw." });
-    }
     const withdrawMode = getConfiguredWithdrawMode(config);
     const withdrawFeePercent = config.withdrawFee ?? 0;
     const withdrawFeeAmount = Math.max(0, Math.floor(withAmt * (withdrawFeePercent / 100)));
     const payoutAmount = Math.max(0, withAmt - withdrawFeeAmount);
 
     if (payoutAmount <= 0) {
-      return res.status(400).json({ error: "Withdrawal amount is too small after fees. Please request a larger amount." });
+      return res
+        .status(400)
+        .json({ error: "Withdrawal amount is too small after fees. Please request a larger amount." });
     }
 
     // Give the user a balance-specific response before checking gateway
@@ -2154,7 +2015,9 @@ app.post("/api/payment/withdraw", async (req, res) => {
       return res.status(404).json({ error: "User account not found." });
     }
     if (Number(currentUser.points || 0) < withAmt) {
-      return res.status(400).json({ error: `Insufficient withdrawable balance. Available: UGX ${Number(currentUser.points || 0).toLocaleString()}.` });
+      return res.status(400).json({
+        error: `Insufficient balance. Available: UGX ${Number(currentUser.points || 0).toLocaleString()}.`
+      });
     }
 
     // USDT has no gateway provider (the gateway is mobile-money only), so it is
@@ -2179,7 +2042,13 @@ app.post("/api/payment/withdraw", async (req, res) => {
     const zKey = process.env.PAYMENT_SECRET_KEY;
     const pin = process.env.PAYMENT_WITHDRAW_PASSWORD || "";
     if (!zKey) {
-      throw new Error(` configuration secret key is missing (PAYMENT_SECRET_KEY). Env loaded path: "${appliedEnvPath || "None"}". Checked paths: [${searchPaths.slice(0, 10).join(", ")}]. Loaded env keys: ${Object.keys(process.env).filter(k => k.includes("PAYMENT") || k.includes("PORT") || k.includes("APP")).join(", ")}`);
+      throw new Error(
+        ` configuration secret key is missing (PAYMENT_SECRET_KEY). Env loaded path: "${appliedEnvPath || "None"}". Checked paths: [${searchPaths.slice(0, 10).join(", ")}]. Loaded env keys: ${Object.keys(
+          process.env
+        )
+          .filter((k) => k.includes("PAYMENT") || k.includes("PORT") || k.includes("APP"))
+          .join(", ")}`
+      );
     }
 
     const trans_id = createTransactionId("WDR");
@@ -2200,24 +2069,26 @@ app.post("/api/payment/withdraw", async (req, res) => {
       // to different numbers are independent payouts, so they should not queue
       // behind each other; two requests from the SAME account must serialise, or
       // a double tap could produce two payouts against one balance.
-      withdrawRes = await withProviderSlot(`${operator}:${phone}`, () => fetchWithTimeout(`${PAYMENT_GATEWAY_URL}/api/withdraw`, {
-        method: "POST",
-        headers: {
-          "Accept": "application/json",
-          "Content-Type": "application/json",
-          "secret_key": zKey,
-          "Authorization": `Bearer ${token}`,
-          "password": pin
-        },
-        body: JSON.stringify({
-          amount: payoutAmount,
-          phone: withdrawPhone,
-          trans_id,
-          reason: trans_id,
-          callback_url: webhookUrl,
-          webhook_url: webhookUrl
+      withdrawRes = await withProviderSlot(`${operator}:${phone}`, () =>
+        fetchWithTimeout(`${PAYMENT_GATEWAY_URL}/api/withdraw`, {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            secret_key: zKey,
+            Authorization: `Bearer ${token}`,
+            password: pin
+          },
+          body: JSON.stringify({
+            amount: payoutAmount,
+            phone: withdrawPhone,
+            trans_id,
+            reason: trans_id,
+            callback_url: webhookUrl,
+            webhook_url: webhookUrl
+          })
         })
-      }));
+      );
     } catch (error: any) {
       // The provider never accepted the payout when the gate is saturated, so
       // the reserved points must go back to the user's balance.
@@ -2263,7 +2134,6 @@ app.post("/api/payment/withdraw", async (req, res) => {
       transaction: finalTransaction || { id: trans_id, status: "PENDING" },
       zuluResponse: withResult
     });
-
   } catch (error: any) {
     logError("Withdrawal error:", error);
     res.status(400).json({ error: error.message });
@@ -2276,8 +2146,10 @@ app.post("/api/payment/webhook", async (req, res) => {
     console.log("Received Webhook Callback:", JSON.stringify(req.body, null, 2));
 
     const payload = req.body || {};
-    const trans_id = payload.trans_id || payload.transaction_id || payload.data?.trans_id || payload.data?.transaction_id;
-    const rawStatus = payload.status || payload.transaction_status || payload.data?.status || payload.data?.transaction_status;
+    const trans_id =
+      payload.trans_id || payload.transaction_id || payload.data?.trans_id || payload.data?.transaction_id;
+    const rawStatus =
+      payload.status || payload.transaction_status || payload.data?.status || payload.data?.transaction_status;
 
     if (!trans_id) {
       console.warn("Webhook received without transaction ID:", payload);
@@ -2321,27 +2193,13 @@ app.post("/api/payment/webhook", async (req, res) => {
     // Process state change
     if (normalizedStatus === "SUCCESSFUL") {
       if (tx.type === "deposit") {
-        await completeSuccessfulDeposit(
-          tx.userId,
-          tx.amount,
-          tx.phone,
-          tx.operator,
-          trans_id
-        );
+        await completeSuccessfulDeposit(tx.userId, tx.amount, tx.phone, tx.operator, trans_id);
         console.log(`Webhook successfully processed deposit: ${trans_id}`);
       } else if (tx.type === "withdrawal" || tx.type === "withdraw") {
         await completeSuccessfulWithdrawal(trans_id);
         console.log(`Webhook successfully processed withdrawal: ${trans_id}`);
       } else {
-        await completeSuccessfulGpuActivation(
-          tx.userId,
-          tx.itemId,
-          trans_id,
-          tx.phone,
-          tx.operator,
-          tx.amount
-        );
-        console.log(`Webhook successfully processed GPU activation: ${trans_id}`);
+        console.warn(`Webhook ignored unsupported transaction type: ${trans_id}`);
       }
     } else if (normalizedStatus === "FAILED") {
       await completeFailedTransaction(trans_id);
@@ -2496,14 +2354,14 @@ app.get("/api/system/stats", async (req, res) => {
 // ================= GEMINI Miner Assistant =================
 
 // In-memory rate limiting map for AI Copilot (phone -> { count, date })
-const copilotRateLimit = new Map<string, { count: number, date: string }>();
+const copilotRateLimit = new Map<string, { count: number; date: string }>();
 
 app.post("/api/copilot/chat", async (req, res) => {
-  const { messages, userProfile, activeSubscriptions } = req.body;
-  
+  const { messages, userProfile } = req.body;
+
   // Rate Limiting (20 msgs / day — cap is silent in UI)
   if (userProfile?.phone) {
-    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    const today = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
     const userLimit = copilotRateLimit.get(userProfile.phone);
     if (userLimit && userLimit.date === today) {
       if (userLimit.count >= 20) {
@@ -2519,82 +2377,51 @@ app.post("/api/copilot/chat", async (req, res) => {
   const brand = siteConfig?.brandName || "Loading...";
   const manifestDesc = siteConfig?.manifestDescription || "Loading description...";
 
-  let catalogProductsList = "";
-  let categoriesList = "";
   let activeCodesList = "";
-  let vipTasksList = "";
   // Client-supplied figures as fallback; refreshed from the database below so
   // the AI never quotes a stale balance the user saw minutes ago.
   let liveUsername = userProfile?.username || "Guest";
   let liveWithdrawable = Number(userProfile?.points || 0);
-  let liveRechargeable = Number(userProfile?.rechargeBalance || 0);
   let liveWithdrawn = Number(userProfile?.withdrawnCash || 0);
   let liveReferralEarned = Number(userProfile?.referralRewardsEarned || 0);
   let liveInvites = Number(userProfile?.invitesCount || 0);
-  let liveVipLevel = 0;
-  let liveLevelBonus = "";
 
   const accountPhone = typeof userProfile?.phone === "string" ? userProfile.phone.trim() : "";
 
   try {
-    const [catalogItems, giftCodes, freshProfile, vipBoard] = await Promise.all([
-      getSubscriptionItems(),
+    const [giftCodes, freshProfile] = await Promise.all([
       adminGetGiftCodes(),
-      accountPhone ? getUserProfile(accountPhone).catch(() => null) : Promise.resolve(null),
-      accountPhone ? getVipTaskboard(accountPhone).catch(() => null) : Promise.resolve(null)
+      accountPhone ? getUserProfile(accountPhone).catch(() => null) : Promise.resolve(null)
     ]);
-
-    const customCats: string[] = siteConfig?.categories || [];
-    const itemCats = catalogItems.map((i) => i.category).filter(Boolean);
-    const allCategories = Array.from(new Set([...customCats, ...itemCats]));
-    categoriesList = allCategories.length > 0 ? allCategories.join(", ") : "General";
-
-    catalogProductsList = catalogItems
-      .map(
-        (i) =>
-          `- ${i.name} (Category: ${i.category}): Price UGX ${i.amount.toLocaleString()}, Daily Income UGX ${i.dailyYield.toLocaleString()}, Duration ${i.duration} Days, Total Return UGX ${(i.dailyYield * i.duration).toLocaleString()}`
-      )
-      .join("\n");
 
     const validGiftCodes = giftCodes.filter(
       (c) => c.status === "active" && (!c.expiryDate || new Date(c.expiryDate).getTime() > Date.now())
     );
-    activeCodesList = validGiftCodes.length > 0
-      ? validGiftCodes
-          .map((c) => `- Gift Code: "${c.code}" | Reward: UGX ${c.amount.toLocaleString()} | Redemptions Left: ${c.maxRedemptions - c.currentRedemptions}`)
-          .join("\n")
-      : "No active gift codes currently.";
+    activeCodesList =
+      validGiftCodes.length > 0
+        ? validGiftCodes
+            .map(
+              (c) =>
+                `- Gift Code: "${c.code}" | Reward: UGX ${c.amount.toLocaleString()} | Redemptions Left: ${c.maxRedemptions - c.currentRedemptions}`
+            )
+            .join("\n")
+        : "No active gift codes currently.";
 
     if (freshProfile) {
       liveUsername = freshProfile.username || liveUsername;
       liveWithdrawable = Number(freshProfile.points || 0);
-      liveRechargeable = Number(freshProfile.rechargeBalance || 0);
       liveWithdrawn = Number(freshProfile.withdrawnCash || 0);
       liveReferralEarned = Number(freshProfile.referralRewardsEarned || 0);
       liveInvites = Number(freshProfile.invitesCount || 0);
     }
-    if (vipBoard) {
-      liveVipLevel = Number(vipBoard.vipLevel || 0);
-      const p = vipBoard.progress || {};
-      const fmt = (n: unknown) => `UGX ${Number(n || 0).toLocaleString()}`;
-      liveLevelBonus = `L1 ${fmt(p.level1Bonus)}, L2 ${fmt(p.level2Bonus)}, L3 ${fmt(p.level3Bonus)}, L4 ${fmt(p.level4Bonus)}`;
-      const tasks = Array.isArray(vipBoard.tasks) ? vipBoard.tasks : [];
-      vipTasksList = tasks.length > 0
-        ? tasks.slice(0, 12).map((t: any) => {
-            const state = t.unlocked && !t.stageLocked ? "DONE — its stage can be claimed once every achievement in it is done" : `progress ${t.progress} of ${t.requiredBonus}`;
-            return `- ${t.title} [${t.category}]: needs ${t.progress}/${t.requiredBonus} ${t.metric}, stage reward claimed on the Journey page [${state}]`;
-          }).join("\n")
-        : "No milestones configured right now.";
-    }
   } catch (err) {
-    logError("Failed fetching catalog/gift code items for AI prompt:", err);
+    logError("Failed fetching gift code data for AI prompt:", err);
   }
 
-  const keys = [
-    process.env.OPENROUTER_API_KEY,
-    process.env.OPENROUTER_API_KEY_2,
-    process.env.OPENROUTER_API_KEY_3
-  ].map(k => k?.trim()).filter(Boolean).filter(k => k && k !== "MY_OPENROUTER_API_KEY" && k !== "YOUR_OPENROUTER_API_KEY" && k.length > 10) as string[];
+  const keys = [process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY_2, process.env.OPENROUTER_API_KEY_3]
+    .map((k) => k?.trim())
+    .filter(Boolean)
+    .filter((k) => k && k !== "MY_OPENROUTER_API_KEY" && k !== "YOUR_OPENROUTER_API_KEY" && k.length > 10) as string[];
 
   if (keys.length === 0) {
     // Server-config state, never a user-facing key message.
@@ -2620,45 +2447,37 @@ Platform Config & Financial Parameters:
 Active Gift Codes / Vouchers:
 ${activeCodesList}
 
-Available Product Categories:
-${categoriesList}
-
-Available Products Catalog:
-${catalogProductsList || "No products currently listed."}
+Active Gift Codes / Vouchers:
+${activeCodesList}
 
 Current User Details (fresh from the database as of this message):
 - Username: ${liveUsername}
 - Phone: ${userProfile?.phone || "None"}
-- Rechargeable balance: UGX ${liveRechargeable.toLocaleString()} (deposit funds land here; this balance is spent to rent products — it is NOT withdrawable)
-- Withdrawable balance: UGX ${liveWithdrawable.toLocaleString()} (daily income, bonuses and rewards land here; withdrawals come from this balance)
+- Balance: UGX ${liveWithdrawable.toLocaleString()} (deposits, winnings, bonuses and rewards all land in this one balance; it stakes polls and funds withdrawals)
 - Total withdrawn to date: UGX ${liveWithdrawn.toLocaleString()}
-- Referral income earned: UGX ${liveReferralEarned.toLocaleString()} across ${liveInvites} invites${liveLevelBonus ? ` (by level — ${liveLevelBonus})` : ""}
-- Operator level: ${liveVipLevel}
-- Active products count: ${activeSubscriptions?.length || 0} active products
-
-Their milestone board (progress is their live operator points total):
-${vipTasksList || "Sign-in data unavailable — speak generally about milestones."}
+- Referral income earned: UGX ${liveReferralEarned.toLocaleString()} across ${liveInvites} invites
 
 How ${brand} works (always explain it this way):
-- Users deposit funds into their rechargeable balance. That balance is used to rent products in the system.
-- Each product has a cycle (duration in days) and earns daily income. Daily income is credited to the user's withdrawable balance.
-- Withdrawals come from the withdrawable balance to Mobile Money or USDT. Withdrawals only work if the user has a product — users without any product cannot withdraw.
-- We support both instant Mobile Money (MTN/Airtel) and USDT payments.
+- ${brand} is a prediction market: users read a Yes/No question and pick the side they think will win.
+- Free polls cost nothing and allow one vote per account, changeable until the poll closes.
+- Staked polls pool UGX: the stake goes into the chosen side's pool, and after the poll closes the winning side shares the whole pool minus the platform rake. A user can lose the amount they staked.
+- Payouts are calculated from the final pool, so the multiplier shown while a poll is open is an estimate ("if it closed now"), not a promise.
+- Withdrawals move the balance to Mobile Money or USDT. Withdrawal fee is exactly ${siteConfig?.withdrawFee || 0}%.
 
 Knowledge & Capabilities:
-- **Recharge (Deposit)**: Users can deposit via instant Mobile Money (MTN/Airtel) or USDT TRC20 into their rechargeable balance to rent products.
-- **Withdrawal**: Withdraw from the withdrawable balance to Mobile Money or USDT. Only works with an active product. Withdrawal fee is exactly ${siteConfig?.withdrawFee || 0}%.
-- **Invite Program**: Users share referral links and earn ${siteConfig?.level1InviteIncomePct ?? 15}% on Level 1, ${siteConfig?.level2InviteIncomePct ?? 5}% on Level 2, ${siteConfig?.level3InviteIncomePct ?? 0}% on Level 3, and ${siteConfig?.level4InviteIncomePct ?? 0}% on Level 4 when invited friends activate products (referrals only pay while the invitee has an active product).
+- **Deposit**: Users add funds via instant Mobile Money (MTN/Airtel) or USDT TRC20; the money lands in their one balance.
+- **Polls**: Markets shows open polls with live implied percentages, pool size and time left. Positions lists a user's open and settled stakes with their payout if won.
+- **Withdrawal**: Withdraw from the balance to Mobile Money or USDT.
+- **Invite Program**: Users share referral links and earn ${siteConfig?.level1InviteIncomePct ?? 15}% on Level 1, ${siteConfig?.level2InviteIncomePct ?? 5}% on Level 2, ${siteConfig?.level3InviteIncomePct ?? 0}% on Level 3, and ${siteConfig?.level4InviteIncomePct ?? 0}% on Level 4 from the invite program.
 - **Gift Codes**: New gift codes are given out daily in the community groups set by the admin (WhatsApp: ${siteConfig?.whatsappLink || "N/A"}, Telegram: ${siteConfig?.telegramLink || "N/A"}). Tell users to join the community groups to claim them.
-- **Milestones**: Journey stages with achievements. A stage reward is claimed once, only when every achievement in that stage is done. Quote their real figures, and direct them to claim finished stages on the Journey page.
 - **Support Links**: WhatsApp (${siteConfig?.whatsappLink || "N/A"}) and Telegram (${siteConfig?.telegramLink || "N/A"}).
 
 Instructions:
-1. Speak confidently, warmly, and helpfully like a knowledgeable support consultant. Never mention mining, miners, nodes, or GPUs — always say products.
+1. Speak confidently, warmly, and helpfully like a knowledgeable support consultant. Describe polls and stakes plainly; never promise a win.
 2. The platform is called "${brand}". Always refer to it by this name wherever a name fits.
 3. Provide exact facts when users ask about withdrawal fees (${siteConfig?.withdrawFee || 0}%), invite rates (${siteConfig?.level1InviteIncomePct ?? 15}% L1, ${siteConfig?.level2InviteIncomePct ?? 5}% L2, ${siteConfig?.level3InviteIncomePct ?? 0}% L3, ${siteConfig?.level4InviteIncomePct ?? 0}% L4), support links, or active gift codes.
 4. Keep replies concise, friendly, and well structured: use short lines, **bold** key figures (amounts, rates), and bullet lists (-) for multi-step answers. Never send a wall of text. Limit responses below 120 words.
-4. Format response strictly as simple JSON object:
+5. Format response strictly as simple JSON object:
 {
   "text": "Your response in clean markdown layout."
 }`;
@@ -2669,10 +2488,7 @@ Instructions:
       content: String(m.text || "")
     }));
 
-    const openRouterMessages = [
-      { role: "system", content: systemInstruction },
-      ...historyMessages
-    ];
+    const openRouterMessages = [{ role: "system", content: systemInstruction }, ...historyMessages];
 
     const model = process.env.OPENROUTER_MODEL?.trim() || "openrouter/free";
 
@@ -2680,21 +2496,30 @@ Instructions:
     // they never surface key wording to the user. Everything else (429/5xx,
     // timeouts, empty bodies) is transient and worth an automatic retry.
     const isAuthFailure = (status: number, message: string) =>
-      status === 401 || status === 403 ||
+      status === 401 ||
+      status === 403 ||
       /api[_-]?key|unauthori[sz]ed|forbidden|invalid[^a-z0-9]*key|credential/i.test(message || "");
     const isRetryableFailure = (status: number, message: string) =>
       !isAuthFailure(status, message) &&
-      (status === 408 || status === 425 || status === 429 || status >= 500 ||
-        /timeout|abort|econn|enotfound|socket|rate.?limit|overload|try again|empty response|invalid json/i.test(message || ""));
+      (status === 408 ||
+        status === 425 ||
+        status === 429 ||
+        status >= 500 ||
+        /timeout|abort|econn|enotfound|socket|rate.?limit|overload|try again|empty response|invalid json/i.test(
+          message || ""
+        ));
 
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
     const attemptKey = async (key: string): Promise<string> => {
-      const appUrl = process.env.APP_URL?.replace(/\/$/, "") || process.env.VITE_APP_URL?.replace(/\/$/, "") || "https://www.pjnatal.com";
+      const appUrl =
+        process.env.APP_URL?.replace(/\/$/, "") ||
+        process.env.VITE_APP_URL?.replace(/\/$/, "") ||
+        "https://www.pjnatal.com";
       const res = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${key}`,
+          Authorization: `Bearer ${key}`,
           "Content-Type": "application/json",
           "HTTP-Referer": appUrl,
           "X-Title": brand
@@ -2710,7 +2535,9 @@ Instructions:
       const raw = await res.text();
       if (!res.ok) {
         let parsed: any = null;
-        try { parsed = JSON.parse(raw); } catch {}
+        try {
+          parsed = JSON.parse(raw);
+        } catch {}
         const msg = parsed?.error?.message || parsed?.error || raw || `OpenRouter ${res.status}`;
         const err: any = new Error(String(msg).slice(0, 300));
         err.status = res.status;
@@ -2718,7 +2545,11 @@ Instructions:
       }
 
       let data: any = null;
-      try { data = JSON.parse(raw); } catch { throw new Error("Invalid JSON from OpenRouter"); }
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new Error("Invalid JSON from OpenRouter");
+      }
 
       const content = data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || "";
       if (!content) throw new Error("Empty response from OpenRouter");
@@ -2737,7 +2568,10 @@ Instructions:
           responseText = JSON.stringify({ text: content });
         } catch (err: any) {
           const status = Number(err?.status || 0);
-          console.warn(`[AI Model warning] key index ${i} try ${attempt} failed (${status || "network"}).`, err.message || err);
+          console.warn(
+            `[AI Model warning] key index ${i} try ${attempt} failed (${status || "network"}).`,
+            err.message || err
+          );
           if (isAuthFailure(status, err?.message || "")) break; // bad key: rotate, never retry it
           if (attempt === 0 && isRetryableFailure(status, err?.message || "")) {
             await sleep(800 + i * 400);
@@ -2755,7 +2589,10 @@ Instructions:
     }
 
     // Strip any markdown codeblock wrappers if present
-    let cleanedTextStr = responseText.replace(/```json/gi, "").replace(/```/g, "").trim();
+    let cleanedTextStr = responseText
+      .replace(/```json/gi, "")
+      .replace(/```/g, "")
+      .trim();
 
     let result: { text: string };
     try {
@@ -2769,7 +2606,10 @@ Instructions:
     if (typeof result.text === "string") {
       let t = result.text.trim();
       if (t.startsWith("```json") || t.startsWith("{")) {
-        const innerClean = t.replace(/```json/gi, "").replace(/```/g, "").trim();
+        const innerClean = t
+          .replace(/```json/gi, "")
+          .replace(/```/g, "")
+          .trim();
         try {
           const parsedInner = JSON.parse(innerClean);
           if (parsedInner.text && typeof parsedInner.text === "string") {
@@ -2814,39 +2654,6 @@ app.get("/api/admin/users", async (req, res) => {
   }
 });
 
-app.get("/api/admin/vip-task-claims", async (_req, res) => {
-  try {
-    res.json(await listPendingVipTaskClaims());
-  } catch (err: any) {
-    logError("[Admin API Error] Fetch social task verification queue failed:", err);
-    res.status(500).json({ error: "Unable to load the verification queue." });
-  }
-});
-
-app.post("/api/admin/vip-milestones/delete-all", async (_req, res) => {
-  try {
-    await adminResetVipMilestones();
-    res.json({ success: true, message: "All milestones and claim status were reset. Credited rewards and transaction history were kept." });
-  } catch (err: any) {
-    logError("[Admin API Error] Reset milestones failed:", err);
-    res.status(500).json({ error: "Unable to reset milestones." });
-  }
-});
-
-app.post("/api/admin/vip-task-claims/review", async (req, res) => {
-  const { claimId, decision, note } = req.body || {};
-  if (!claimId || !["approve", "reject"].includes(String(decision))) {
-    return res.status(400).json({ error: "Choose a valid review action." });
-  }
-  try {
-    const config = await getSiteConfig();
-    const result = await reviewVipTaskClaim(String(claimId), decision, String(config.adminPhone || "admin"), String(note || ""));
-    res.json(result);
-  } catch (err: any) {
-    res.status(409).json({ error: err.message || "Unable to review this task." });
-  }
-});
-
 // Admin API: Override a user's password override
 app.post("/api/admin/users/override-password", async (req, res) => {
   const { phone, newPassword } = req.body;
@@ -2888,77 +2695,6 @@ app.post("/api/admin/transactions/update-status", async (req, res) => {
   }
 });
 
-// Admin API: Create or update catalog node subscription item config specifications
-app.post("/api/admin/catalog/save", async (req, res) => {
-  const item = req.body;
-  if (!item || !item.id || !item.name || item.amount == null || item.duration == null || item.dailyYield == null || !item.category) {
-    return res.status(400).json({ error: "Missing required fields to update catalog item parameters." });
-  }
-  try {
-    const numAmount = Number(item.amount);
-    const numDuration = Number(item.duration);
-    const numYield = Number(item.dailyYield);
-    const numBonus = item.inviteBonusPercent == null || item.inviteBonusPercent === ""
-      ? 0
-      : Number(item.inviteBonusPercent);
-    if (!Number.isInteger(numAmount) || numAmount <= 0 || !Number.isInteger(numDuration) || numDuration <= 0 || !Number.isFinite(numYield) || numYield < 0 || !Number.isFinite(numBonus) || numBonus < 0) {
-      return res.status(400).json({ error: "Amount and duration must be positive whole numbers; yields and bonuses must be valid non-negative numbers." });
-    }
-
-    await adminSaveCatalogItem({
-      ...item,
-      id: String(item.id).trim(),
-      name: String(item.name).trim(),
-      category: String(item.category).trim(),
-      amount: numAmount,
-      duration: numDuration,
-      dailyYield: numYield,
-      inviteBonusPercent: numBonus
-    });
-    res.json({ success: true, message: `Catalog item ${item.name} configured successfully.` });
-  } catch (err: any) {
-    logError("[Admin API Error] Store catalog config failed:", err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Admin API: Delete catalog node
-app.post("/api/admin/catalog/delete", async (req, res) => {
-  const { itemId } = req.body;
-  if (!itemId) {
-    return res.status(400).json({ error: "Missing required value: itemId" });
-  }
-  try {
-    await adminDeleteCatalogItem(itemId);
-    res.json({ success: true, message: `Catalog node ${itemId} has been purged successfully.` });
-  } catch (err: any) {
-    logError("[Admin API Error] Delete catalog item failed:", err);
-    res.status(550).json({ error: err.message });
-  }
-});
-
-// Admin API: Delete ALL catalog nodes
-app.post("/api/admin/catalog/delete-all", async (req, res) => {
-  try {
-    const { count } = await adminDeleteAllCatalogItems();
-    res.json({ success: true, message: `Successfully deleted all ${count} catalog nodes.` });
-  } catch (err: any) {
-    logError("[Admin API Error] Delete all catalog items failed:", err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Admin API: List all catalog nodes with active subscriber counts
-app.get("/api/admin/catalog/nodes", async (req, res) => {
-  try {
-    const items = await adminGetCatalogItems();
-    res.json(items);
-  } catch (err: any) {
-    logError("[Admin API Error] Fetch all catalog nodes failed:", err);
-    res.status(500).json({ error: "Failed to load catalog nodes list" });
-  }
-});
-
 // Admin API: Lock / Unlock a user
 app.post("/api/admin/users/lock", async (req, res) => {
   const { phone, locked } = req.body;
@@ -2968,34 +2704,38 @@ app.post("/api/admin/users/lock", async (req, res) => {
   try {
     await adminUpdateUserLockStatus(phone, locked);
     res.json({ success: true, message: `Account for ${phone} is now ${locked ? "locked" : "unlocked"}.` });
-  } catch(err: any) {
+  } catch (err: any) {
     logError("[Admin API Error] Lock user failed:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// Admin API: Credit or debit a user's withdrawable (points) or deposit
-// (rechargeBalance) balance by a signed delta. Writes an audit-only ledger
-// row that is hidden from the user's own history.
+// Admin API: credit or debit the account's one balance by a signed delta.
+// Writes an audit-only ledger row that is hidden from the user's own history.
 app.post("/api/admin/users/adjust-balance", async (req, res) => {
   const { phone, target, amount, reason } = req.body;
-  if (!phone || !target || amount === undefined || amount === null) {
-    return res.status(400).json({ error: "Missing required parameters: phone, target, amount" });
+  if (!phone || amount === undefined || amount === null) {
+    return res.status(400).json({ error: "Missing required parameters: phone, amount" });
   }
-  if (target !== "points" && target !== "rechargeBalance") {
-    return res.status(400).json({ error: "Invalid balance target: expected 'points' or 'rechargeBalance'." });
+  // The account holds one balance. An older admin tab may still send
+  // "rechargeBalance"; it names the same money, so it is accepted and folded.
+  if (target !== undefined && target !== null && target !== "points" && target !== "rechargeBalance") {
+    return res.status(400).json({ error: "Invalid balance target: expected 'points'." });
   }
   const delta = Number(amount);
   if (!Number.isSafeInteger(delta) || delta === 0) {
     return res.status(400).json({ error: "Amount must be a non-zero whole number of UGX." });
   }
   try {
-    const { balance } = await adminAdjustBalance(phone, target, delta, typeof reason === "string" ? reason.trim().slice(0, 200) : undefined);
-    const label = target === "points" ? "withdrawable" : "deposit";
+    const { balance } = await adminAdjustBalance(
+      phone,
+      delta,
+      typeof reason === "string" ? reason.trim().slice(0, 200) : undefined
+    );
     res.json({
       success: true,
       balance,
-      message: `${delta > 0 ? "Credited" : "Debited"} UGX ${Math.abs(delta).toLocaleString()} ${label}. New ${label} balance: UGX ${balance.toLocaleString()}.`
+      message: `${delta > 0 ? "Credited" : "Debited"} UGX ${Math.abs(delta).toLocaleString()}. New balance: UGX ${balance.toLocaleString()}.`
     });
   } catch (err: any) {
     logError("[Admin API Error] Balance adjustment failed:", err);
@@ -3068,7 +2808,7 @@ app.get("/api/manifest/icon", async (req, res) => {
     // for. Declare it as SVG so the type matches the payload.
     if (logo.toLowerCase().startsWith("<svg")) {
       if (!logo.includes('xmlns="http://www.w3.org/2000/svg"')) {
-        logo = logo.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+        logo = logo.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
       }
       res.setHeader("Content-Type", "image/svg+xml");
       return res.send(logo);
@@ -3106,9 +2846,9 @@ app.get("/api/manifest.json", async (req, res) => {
     const config = await getSiteConfig();
     const manifest = {
       id: "/",
-      name: config.brandName || "RentDue Store",
-      short_name: config.manifestShortName || config.brandName || "RentDue Store",
-      description: config.manifestDescription || SEO_DESCRIPTION,
+      name: config.brandName,
+      short_name: config.manifestShortName || config.brandName,
+      description: config.manifestDescription || config.seoDescription,
       start_url: "/",
       display: "standalone",
       display_override: ["window-controls-overlay", "standalone"],
@@ -3155,9 +2895,9 @@ app.get("/api/manifest.json", async (req, res) => {
     logError("[PWA] Manifest configuration lookup failed:", err);
     res.json({
       id: "/",
-      name: "RentDue Store",
-      short_name: "RentDue Store",
-      description: SEO_DESCRIPTION,
+      name: "",
+      short_name: "",
+      description: "",
       start_url: "/",
       display: "standalone",
       background_color: "#020617",
@@ -3179,7 +2919,7 @@ app.get("/api/config/site", async (req, res) => {
       whatsappLink: config.whatsappLink,
       telegramLink: config.telegramLink,
       brandName: config.brandName,
-      seoDescription: config.seoDescription || SEO_DESCRIPTION,
+      seoDescription: config.seoDescription,
       logoUrl: config.logoUrl,
       logoType: config.logoType,
       logoSvg: config.logoSvg,
@@ -3203,21 +2943,30 @@ app.get("/api/config/site", async (req, res) => {
       airtelLogoUrl: config.airtelLogoUrl || "",
       allowAutoWithdraw: config.allowAutoWithdraw !== undefined ? config.allowAutoWithdraw : true,
       allowManualWithdraw: config.allowManualWithdraw !== undefined ? config.allowManualWithdraw : false,
+      stakedPollsEnabled: config.stakedPollsEnabled === true,
+      pollCategories: Array.isArray((config as any).pollCategories)
+        ? (config as any).pollCategories
+            .filter((value: unknown) => typeof value === "string" && value.trim())
+            .map((value: string) => value.trim().slice(0, 64))
+        : [],
       level1InviteIncomePct: Number(config.level1InviteIncomePct ?? 15),
       level2InviteIncomePct: Number(config.level2InviteIncomePct ?? 5),
       level3InviteIncomePct: Number(config.level3InviteIncomePct ?? 0),
       level4InviteIncomePct: Number(config.level4InviteIncomePct ?? 0),
-      vipTasks: Array.isArray(config.vipTasks) ? config.vipTasks : [],
-      vipTaskCategories: Array.isArray(config.vipTaskCategories) ? config.vipTaskCategories : [],
       categories: Array.isArray((config as any).categories) ? (config as any).categories : [],
-      categoryMeta: ((config as any).categoryMeta && typeof (config as any).categoryMeta === "object") ? (config as any).categoryMeta : {},
+      categoryMeta:
+        (config as any).categoryMeta && typeof (config as any).categoryMeta === "object"
+          ? (config as any).categoryMeta
+          : {},
       registrationBonus: config.registrationBonus !== undefined ? config.registrationBonus : 0,
       inviteBonus: config.inviteBonus !== undefined ? config.inviteBonus : 0,
       checkinBaseBonus: config.checkinBaseBonus !== undefined ? config.checkinBaseBonus : 0,
       checkinIncrement: config.checkinIncrement !== undefined ? config.checkinIncrement : 0,
       themePreset: migratePresetServer(config.themePreset as string) || "hut12-light",
       themeMode: config.themeMode || "light",
-      authBgImage: config.authBgImage || "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1600&q=80",
+      authBgImage:
+        config.authBgImage ||
+        "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1600&q=80",
       authSlideImages: Array.isArray((config as any).authSlideImages) ? (config as any).authSlideImages : [],
       dashboardBgImage: config.dashboardBgImage || "",
       cardStyle: migrateCardStyleServer(config.cardStyle as string) || "solid",
@@ -3241,21 +2990,25 @@ app.get("/api/config/site", async (req, res) => {
 app.post("/api/admin/access/activate", async (req, res) => {
   try {
     const config = await getSiteConfig();
-    
+
     // Check if already seeded or activated
     if (config.hasBeenActivatedSeeded === true) {
-      return res.status(400).json({ error: "Administration access has already been activated. Seeding is disabled for safety." });
+      return res
+        .status(400)
+        .json({ error: "Administration access has already been activated. Seeding is disabled for safety." });
     }
-    
+
     // Retrieve credentials from environment variables without hardcoded fallbacks
     const adminPhone = (process.env.ADMIN_PHONE || "").trim().replace(/,$/, "").trim();
     const adminPass = (process.env.ADMIN_PASSWORD || process.env.ADMIN_PASS || "").trim().replace(/,$/, "").trim();
     const adminUsername = (process.env.ADMIN_USERNAME || "admin").trim().replace(/,$/, "").trim();
 
     if (!adminPhone || !adminPass) {
-      return res.status(400).json({ error: "ADMIN_PHONE and ADMIN_PASSWORD environment variables are required to activate access." });
+      return res
+        .status(400)
+        .json({ error: "ADMIN_PHONE and ADMIN_PASSWORD environment variables are required to activate access." });
     }
-    
+
     const updatedConfig = {
       ...config,
       adminPhone,
@@ -3263,7 +3016,7 @@ app.post("/api/admin/access/activate", async (req, res) => {
       adminUsername,
       hasBeenActivatedSeeded: true
     };
-    
+
     await updateSiteConfig(updatedConfig);
 
     // Idempotent: the activate page fires on mount (StrictMode double-invokes
@@ -3344,7 +3097,10 @@ app.post("/api/admin/login", async (req, res) => {
       }
       const secret = adminSessionSecret(config);
       if (!secret) return res.status(503).json({ error: "Admin session security is not configured on the server." });
-      res.setHeader("Set-Cookie", `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(signAdminSession(phone, secret))}; HttpOnly; Path=/api/admin; SameSite=Lax; Max-Age=${ADMIN_SESSION_TTL_SECONDS}`);
+      res.setHeader(
+        "Set-Cookie",
+        `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(signAdminSession(phone, secret))}; HttpOnly; Path=/api/admin; SameSite=Lax; Max-Age=${ADMIN_SESSION_TTL_SECONDS}`
+      );
       res.json({ success: true });
     } else {
       res.status(401).json({ error: "Admin phone number or password is incorrect." });
@@ -3368,10 +3124,15 @@ app.post("/api/admin/logout", (_req, res) => {
 const SITE_IMAGE_KINDS: Record<string, { exts: string[]; maxBytes: number; prefix: string; field: string }> = {
   logo: { exts: ["png", "jpg", "jpeg", "webp", "svg"], maxBytes: 2 * 1024 * 1024, prefix: "logo", field: "logoUrl" },
   authbg: { exts: ["png", "jpg", "jpeg", "webp"], maxBytes: 4 * 1024 * 1024, prefix: "authbg", field: "authBgImage" },
-  dashboardbg: { exts: ["png", "jpg", "jpeg", "webp"], maxBytes: 4 * 1024 * 1024, prefix: "dashboardbg", field: "dashboardBgImage" },
-  // Milestone art attaches to vipTasks[].imageUrl (no top-level field), so
-  // pruning sweeps unreferenced prefix files instead of one previous path.
-  viptask: { exts: ["png", "jpg", "jpeg", "webp"], maxBytes: 2 * 1024 * 1024, prefix: "viptask", field: "" },
+  dashboardbg: {
+    exts: ["png", "jpg", "jpeg", "webp"],
+    maxBytes: 4 * 1024 * 1024,
+    prefix: "dashboardbg",
+    field: "dashboardBgImage"
+  },
+  // Poll art attaches to polls[].image, so pruning sweeps unreferenced
+  // prefix files instead of one previous path.
+  poll: { exts: ["png", "jpg", "jpeg", "webp"], maxBytes: 4 * 1024 * 1024, prefix: "poll", field: "" }
 };
 
 app.post("/api/admin/upload", async (req, res) => {
@@ -3390,7 +3151,7 @@ app.post("/api/admin/upload", async (req, res) => {
       "image/jpeg": "jpg",
       "image/jpg": "jpg",
       "image/webp": "webp",
-      "image/svg+xml": "svg",
+      "image/svg+xml": "svg"
     };
     const ext = extFromMime[dataMime];
     if (!ext || !spec.exts.includes(ext)) {
@@ -3419,7 +3180,7 @@ app.post("/api/admin/upload", async (req, res) => {
       folder: CLOUDINARY_FOLDER,
       public_id: `${spec.prefix}-${Date.now()}`,
       resource_type: "auto",
-      overwrite: false,
+      overwrite: false
     };
     if (kind === "viptask") {
       // Milestone art renders at thumbnail sizes; pre-warm light variants so
@@ -3427,7 +3188,7 @@ app.post("/api/admin/upload", async (req, res) => {
       // f_auto,q_auto widths (see optimizedImageUrl), which then hit cache.
       uploadOpts.eager = [
         { width: 200, crop: "limit", quality: "auto", fetch_format: "auto" },
-        { width: 900, crop: "limit", quality: "auto", fetch_format: "auto" },
+        { width: 900, crop: "limit", quality: "auto", fetch_format: "auto" }
       ];
     }
     const uploaded = await cloudinary.uploader.upload(dataUrl, uploadOpts);
@@ -3450,7 +3211,7 @@ app.get("/api/admin/config", async (req, res) => {
 
 app.put("/api/admin/config", async (req, res) => {
   try {
-    const previous = await getSiteConfig().catch(() => ({} as any));
+    const previous = await getSiteConfig().catch(() => ({}) as any);
     const previouslyLive = collectCloudinaryIds(previous);
     const sanitized = sanitizeSiteConfigServer(req.body);
     const updated = await updateSiteConfig(sanitized);
@@ -3509,17 +3270,17 @@ app.post("/api/user/checkin", async (req, res) => {
 
 // Lightweight check-in history for the streak calendar (cheap: only
 // daily_checkin_bonus rows, day keys + amounts).
-app.get('/api/profile/checkin-history/:phone', async (req, res) => {
+app.get("/api/profile/checkin-history/:phone", async (req, res) => {
   try {
     const phone = normalizePhone(req.params.phone);
     const authenticatedPhone = await getAuthenticatedUserPhone(req);
     if (!authenticatedPhone || authenticatedPhone !== phone) {
-      return res.status(401).json({ error: 'Please sign in again to view your check-in history.' });
+      return res.status(401).json({ error: "Please sign in again to view your check-in history." });
     }
     const history = await getCheckinHistory(phone);
     res.json(history);
   } catch (error: any) {
-    logError('Fetch check-in history exception:', error);
+    logError("Fetch check-in history exception:", error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -3545,6 +3306,16 @@ app.get("/api/admin/polls/exposure", async (_req, res) => {
     res.json({ success: true, exposure });
   } catch (error: any) {
     const response = pollErrorResponse(error, "Poll exposure could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.get("/api/admin/polls/books", async (_req, res) => {
+  try {
+    const books = await getPollBooks();
+    res.json({ success: true, ...books });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll books could not be loaded.");
     res.status(response.status).json(response.body);
   }
 });
@@ -3616,10 +3387,95 @@ app.post("/api/admin/polls/:id/void", async (req, res) => {
   }
 });
 
+// Resolutions run alongside direct settlement. Propose → confirm → 2-hour
+// challenge → finalize. A direct settle remains available and cancels any
+// active resolution, so the fast path never gets locked out.
+app.get("/api/admin/polls/:id/resolutions", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const resolutions = await listPollResolutions(req.params.id);
+    res.json({ success: true, resolutions });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "Resolutions could not be loaded.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/polls/:id/resolution", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const resolution = await createResolution({
+      pollId: req.params.id,
+      adminPhone,
+      outcomeKey: req.body?.outcomeKey,
+      note: req.body?.note,
+      bond: req.body?.bond
+    });
+    res.json({ success: true, resolution });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The resolution could not be proposed.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/resolutions/:id/confirm", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const resolution = await confirmResolution({ resolutionId: req.params.id, adminPhone });
+    res.json({ success: true, resolution });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The resolution could not be confirmed.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/resolutions/:id/finalize", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const resolution = await finalizeResolution({ resolutionId: req.params.id, adminPhone });
+    res.json({ success: true, resolution });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The resolution could not be finalized.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/resolutions/:id/challenge", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const resolution = await challengeResolution({
+      resolutionId: req.params.id,
+      adminPhone,
+      note: req.body?.note
+    });
+    res.json({ success: true, resolution });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The resolution could not be challenged.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.post("/api/admin/resolutions/:id/cancel", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const resolution = await cancelResolution({ resolutionId: req.params.id, adminPhone });
+    res.json({ success: true, resolution });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The resolution could not be cancelled.");
+    res.status(response.status).json(response.body);
+  }
+});
+
 app.post("/api/admin/gift_codes", async (req, res) => {
   try {
     const { code, amount, maxRedemptions, expiryDate } = req.body;
-    
+
     const result = await adminCreateGiftCode(code, amount, maxRedemptions, expiryDate);
     res.json(result);
   } catch (e: any) {
@@ -3663,7 +3519,9 @@ app.use((error: any, _req: express.Request, res: express.Response, next: express
 async function startServer() {
   const startupStartedAt = Date.now();
   console.log(`[Startup] Starting server (node=${process.version}, env=${process.env.NODE_ENV || "development"})`);
-  console.log(`[Startup] Database configuration: ${process.env.DATABASE_URL || process.env.MYSQL_URL ? "provided" : "missing"}`);
+  console.log(
+    `[Startup] Database configuration: ${process.env.DATABASE_URL || process.env.MYSQL_URL ? "provided" : "missing"}`
+  );
   try {
     // Verify the connection and create any missing application tables.
     await seedDatabaseIfEmpty();
@@ -3688,61 +3546,11 @@ async function startServer() {
     return;
   }
 
-  // Run once per platform day. The date guard also lets a restart after
-  // midnight catch up without waiting for the next calendar day. The row lock
-  // inside claimDailyReward keeps multiple server instances idempotent.
-  let lastAutoCollectDate: string | null = null;
-  const runAutoCollectScan = async (reason: string): Promise<DailyCreditRunResult> => {
-    const platformDate = getPlatformDateKey();
-    if (lastAutoCollectDate === platformDate) return { status: "already-ran", platformDate };
-    lastAutoCollectDate = platformDate;
-    try {
-      console.log(`[Auto-Collect ${reason}] Scanning ledger for platform day ${platformDate}...`);
-      
-      const usersList = await adminGetAllUsers();
-      let totalProcessed = 0;
-      let cursor = 0;
-      const workerCount = Math.max(1, Math.min(Number(process.env.AUTO_COLLECT_CONCURRENCY || 8), 32));
-      const workers = Array.from({ length: workerCount }, async () => {
-        while (cursor < usersList.length) {
-          const u = usersList[cursor++];
-          if (!u?.phone) continue;
-          try {
-            await autoCollectUserYields(u.phone);
-            totalProcessed++;
-          } catch (err) {
-            console.error(`[Auto-Collect ${reason}] Failed for user ${u.phone}:`, err);
-          }
-        }
-      });
-      await Promise.all(workers);
-      
-      console.log(`[Auto-Collect ${reason}] Finished scan successfully. Processed ${totalProcessed} users.`);
-      return { status: "completed", platformDate, processed: totalProcessed };
-    } catch (err) {
-      lastAutoCollectDate = null;
-      console.error(`[Auto-Collect ${reason} Failure] error running scan:`, err);
-      throw err;
-    }
-  };
-  dailyCreditRunner = runAutoCollectScan;
-
-  // Catch up after a process restart instead of waiting until the next
-  // midnight. This is intentionally fire-and-forget so the HTTP server can
-  // become ready while the background scan is running.
-  void runAutoCollectScan("Startup").catch(() => undefined);
-
-  cron.schedule("0 0 * * *", () => {
-    void runAutoCollectScan("Cron").catch(() => undefined);
-  }, {
-    timezone: "Africa/Nairobi"
-  });
-
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: "spa",
+      appType: "spa"
     });
     app.use(vite.middlewares);
   } else {
@@ -3750,17 +3558,19 @@ async function startServer() {
     // so __dirname is the dist/ folder. Under tsx/ESM there is no __dirname —
     // fall back to <cwd>/dist (repo root layout).
     const distPath = typeof __dirname !== "undefined" ? (__dirname as string) : path.join(process.cwd(), "dist");
-    app.use(express.static(distPath, {
-      index: false,
-      setHeaders: (res, filePath) => {
-        const name = path.basename(filePath);
-        if (name === "index.html" || name === "sw.js" || name === "registerSW.js") {
-          res.setHeader("Cache-Control", "no-cache");
-        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const name = path.basename(filePath);
+          if (name === "index.html" || name === "sw.js" || name === "registerSW.js") {
+            res.setHeader("Cache-Control", "no-cache");
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
         }
-      },
-    }));
+      })
+    );
     app.get("*", async (req, res) => {
       res.setHeader("Cache-Control", "no-cache");
       if (req.path.startsWith("/admin")) {
@@ -3777,23 +3587,32 @@ async function startServer() {
         // happen too late for them.
         // Public title, description, and configured share image are injected for link preview crawlers.
         try {
-          const config = await getSiteConfig().catch(() => ({} as any));
-          const brand = String((config as any)?.brandName || "").trim() || "RentDue Store";
-          const description = String((config as any)?.seoDescription || "").trim() || SEO_DESCRIPTION;
+          const config = await getSiteConfig().catch(() => ({}) as any);
+          const brand = String((config as any)?.brandName || "").trim();
+          const description = String((config as any)?.seoDescription || "").trim();
           const base = getPublicBaseUrl(req);
           const escBrand = escapeSeoHtml(brand);
           const escDescription = escapeSeoHtml(description);
           const escBase = escapeSeoHtml(base);
-          const title = escapeSeoHtml(seoTitle(brand));
+          const title = escapeSeoHtml(brand);
           const shareImage = `${escBase}${SEO_SHARE_IMAGE}`;
           html = html
             .replace(/<title>.*?<\/title>/, `<title>${title}</title>`)
             .replace(/<meta name="description" content=".*?"/, `<meta name="description" content="${escDescription}"`)
-            .replace(/<meta property="og:site_name" content=".*?"/, `<meta property="og:site_name" content="${escBrand}"`)
+            .replace(
+              /<meta property="og:site_name" content=".*?"/,
+              `<meta property="og:site_name" content="${escBrand}"`
+            )
             .replace(/<meta property="og:title" content=".*?"/, `<meta property="og:title" content="${title}"`)
-            .replace(/<meta property="og:description" content=".*?"/, `<meta property="og:description" content="${escDescription}"`)
+            .replace(
+              /<meta property="og:description" content=".*?"/,
+              `<meta property="og:description" content="${escDescription}"`
+            )
             .replace(/<meta name="twitter:title" content=".*?"/, `<meta name="twitter:title" content="${title}"`)
-            .replace(/<meta name="twitter:description" content=".*?"/, `<meta name="twitter:description" content="${escDescription}"`)
+            .replace(
+              /<meta name="twitter:description" content=".*?"/,
+              `<meta name="twitter:description" content="${escDescription}"`
+            )
             .replace(/<meta property="og:url" content=".*?"/, `<meta property="og:url" content="${escBase}/"`)
             .replace(/<meta property="og:image" content=".*?"/, `<meta property="og:image" content="${shareImage}"`)
             .replace(/<meta name="twitter:image" content=".*?"/, `<meta name="twitter:image" content="${shareImage}"`);
@@ -3830,7 +3649,10 @@ async function startServer() {
           // why the logo never showed in results.
           html = html.replace(/"url": "__LOGO_URL__"/, `"url": \"${escBase}/icon-512.png\"`);
           if (req.path.startsWith("/admin")) {
-            html = html.replace('<meta name="robots" content="index, follow, max-image-preview:large" />', '<meta name="robots" content="noindex, nofollow, noarchive" />');
+            html = html.replace(
+              '<meta name="robots" content="index, follow, max-image-preview:large" />',
+              '<meta name="robots" content="noindex, nofollow, noarchive" />'
+            );
           }
         } catch {
           // ignore SEO injection errors — serve the shell as-is

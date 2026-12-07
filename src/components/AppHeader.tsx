@@ -2,20 +2,12 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * App header — the top edge of the home card, and a finished card on its own
- * everywhere else.
- *
- * This ribbon is shared by every tab, so it cannot know about the withdrawable
- * balance or the money actions: those belong to Home. What it does instead is
- * carry the card *material* — frosted surface and top-edge highlight — with no
- * bottom edge of its own, so whatever sits underneath reads as the same object
- * rather than a second card stacked on it.
- *
- * So: trading capital on the left, the icon rail on the right, and a square
- * bottom edge that the next block decides what to do with.
+ * App header — identical on every tab: eye, balance, +, streak, notifications.
+ * The eye hides the balance without hiding the controls around it, and the +
+ * is the one-tap way into deposit.
  */
 import React from "react";
-import { Bell, MessagesSquare } from "lucide-react";
+import { Bell, Eye, EyeOff, Plus } from "lucide-react";
 import { UserProfile } from "../types";
 import CapitalChip from "./CapitalChip";
 import { StreakPill } from "../features/checkin/StreakPill";
@@ -26,11 +18,12 @@ interface AppHeaderProps {
   /** Display currency, so the capital chip counts in the shown unit. */
   currency: "UGX" | "USD";
   exchangeRate: number;
-  chatUnread: number;
   alertsUnread: number;
   streak: number;
+  /** Shared privacy switch: also masks the identity on the profile page. */
+  balanceHidden: boolean;
+  onToggleBalanceHidden: () => void;
   onOpenDeposit: () => void;
-  onOpenChat: () => void;
   onOpenAlerts: () => void;
   onOpenStreaks: () => void;
 }
@@ -40,7 +33,7 @@ function RailButton({
   label,
   onClick,
   badge,
-  children,
+  children
 }: {
   label: string;
   onClick: () => void;
@@ -70,40 +63,49 @@ export default function AppHeader({
   formatCurrency,
   currency,
   exchangeRate,
-  chatUnread,
   alertsUnread,
   streak,
+  balanceHidden,
+  onToggleBalanceHidden,
   onOpenDeposit,
-  onOpenChat,
   onOpenAlerts,
-  onOpenStreaks,
+  onOpenStreaks
 }: AppHeaderProps) {
   return (
-    <header
-      className="sticky top-0 z-40 flex h-[calc(72px+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 overflow-hidden bg-[var(--theme-card-bg)]/45 px-3.5 pt-[env(safe-area-inset-top)] backdrop-blur-[20px] backdrop-saturate-[180%] sm:px-4.5"
-    >
-      {/* Depth only: a soft top-edge highlight, no motion. */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-24"
-        style={{ background: "radial-gradient(120% 100% at 50% 0%, color-mix(in srgb, var(--theme-primary) 16%, transparent), transparent 70%)" }}
-      />
+    <header className="sticky top-0 z-40 flex h-[calc(72px+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 overflow-hidden bg-[var(--theme-bg)] px-3.5 pt-[env(safe-area-inset-top)] sm:px-4.5">
+      <div className="relative flex min-w-0 flex-1 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleBalanceHidden}
+          aria-pressed={balanceHidden}
+          aria-label={balanceHidden ? "Show balance" : "Hide balance"}
+          title={balanceHidden ? "Show balance" : "Hide balance"}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[var(--theme-text)] opacity-70 transition active:scale-95"
+        >
+          {balanceHidden ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
+        </button>
 
-      <div className="relative flex min-w-0 flex-1 items-center gap-2">
         <CapitalChip
-          amount={profile.rechargeBalance || 0}
+          amount={profile.points || 0}
           formatCurrency={formatCurrency}
           currency={currency}
           exchangeRate={exchangeRate}
-          onOpen={onOpenDeposit}
+          hidden={balanceHidden}
         />
-        <StreakPill streak={streak} onClick={onOpenStreaks} />
+
+        <button
+          type="button"
+          onClick={onOpenDeposit}
+          aria-label="Add funds — open deposit"
+          title="Add funds"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--theme-primary)]/15 text-[var(--theme-primary)] transition active:scale-95"
+        >
+          <Plus className="h-4 w-4" strokeWidth={3} />
+        </button>
       </div>
 
-      <div className="relative flex shrink-0 items-center gap-0.5 sm:gap-1">
-        <RailButton label="Messages" onClick={onOpenChat} badge={chatUnread}>
-          <MessagesSquare className="w-6 h-6 text-[var(--theme-text)]" />
-        </RailButton>
+      <div className="relative flex shrink-0 items-center gap-1.5">
+        <StreakPill streak={streak} onClick={onOpenStreaks} />
         <RailButton label="View Alerts & Notifications" onClick={onOpenAlerts} badge={alertsUnread}>
           <Bell className="w-6 h-6 text-[var(--theme-text)]" />
         </RailButton>

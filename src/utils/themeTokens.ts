@@ -45,68 +45,68 @@ function darkenColor(hex: string, percent: number = 20): string {
 }
 
 export const HUT12_LIGHT: ThemePresetDetails = {
-  primary: "#65A30D",
-  primaryShadow: "#3F6212",
-  accent: "#4D7C0F",
-  accentShadow: "#365314",
-  secondary: "#84CC16",
-  secondaryShadow: "#4D7C0F",
-  bg: "#F7FEE7",
-  cardBg: "#ffffff",
-  cardBorder: "#E3E8CF",
-  cardShadow: "#E3E8CF",
-  textColor: "#1A2E05",
-  isDark: false,
+  primary: "#2563EB",
+  primaryShadow: "#1E40AF",
+  accent: "#3B82F6",
+  accentShadow: "#1D4ED8",
+  secondary: "#60A5FA",
+  secondaryShadow: "#2563EB",
+  bg: "#F4F7FC",
+  cardBg: "#FFFFFF",
+  cardBorder: "#DCE4F0",
+  cardShadow: "#D7DEEA",
+  textColor: "#0B1220",
+  isDark: false
 };
 
 export const HUT12_DARK: ThemePresetDetails = {
-  primary: "#C6FF00",
-  primaryShadow: "#4D7C0F",
-  accent: "#C6FF00",
-  accentShadow: "#4D7C0F",
-  secondary: "#A3E635",
-  secondaryShadow: "#365314",
-  bg: "#000000",
+  primary: "#3B82F6",
+  primaryShadow: "#1E40AF",
+  accent: "#60A5FA",
+  accentShadow: "#1D4ED8",
+  secondary: "#93C5FD",
+  secondaryShadow: "#2563EB",
+  bg: "#070B14",
   cardBg: "rgba(255,255,255,0.06)",
-  cardBorder: "rgba(198,255,0,0.14)",
+  cardBorder: "rgba(96,165,250,0.18)",
   cardShadow: "#000000",
-  textColor: "#F7FEE7",
-  isDark: true,
+  textColor: "#EAF2FF",
+  isDark: true
 };
 
 export const HUT12_PRESETS: Record<ThemePreset, ThemePresetDetails> = {
   "hut12-light": HUT12_LIGHT,
-  "hut12-dark": HUT12_DARK,
+  "hut12-dark": HUT12_DARK
 };
 
 export const HUT12_PRESET_OPTIONS: ThemePresetOption[] = [
   {
     id: "hut12-light",
-    name: "Operator Light",
+    name: "Daylight Blue",
     icon: "☀️",
-    description: "Clean paper canvas with deep-lime operator accents.",
-    primary: "#65A30D",
-    accent: "#4D7C0F",
-    secondary: "#84CC16",
-    cardStyle: "solid",
-    radius: "rounded-2xl",
+    description: "Bright paper with premium blue operator accents.",
+    primary: "#2563EB",
+    accent: "#3B82F6",
+    secondary: "#60A5FA",
+    cardStyle: "glass",
+    radius: "rounded-2xl"
   },
   {
     id: "hut12-dark",
-    name: "Operator Dark",
+    name: "Midnight Blue",
     icon: "🌙",
-    description: "True black with neon-lime operator accents.",
-    primary: "#C6FF00",
-    accent: "#C6FF00",
-    secondary: "#A3E635",
+    description: "Deep navy with brighter blue operator accents.",
+    primary: "#3B82F6",
+    accent: "#60A5FA",
+    secondary: "#93C5FD",
     cardStyle: "glass",
-    radius: "rounded-2xl",
-  },
+    radius: "rounded-2xl"
+  }
 ];
 
 export const HUT12_FONTS_MAP: Record<string, string> = {
   Sora: "https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&display=swap",
-  Outfit: "https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap",
+  Outfit: "https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap"
 };
 
 const DARK_PRESET_SET = new Set<string>([
@@ -114,7 +114,7 @@ const DARK_PRESET_SET = new Set<string>([
   "terminal-hacker",
   "8-bit-pixel",
   "cyberpunk-neon",
-  "luxury-dark-gold",
+  "luxury-dark-gold"
 ]);
 
 const OLD_TO_HUT12: Record<string, ThemePreset> = {
@@ -129,7 +129,7 @@ const OLD_TO_HUT12: Record<string, ThemePreset> = {
   "terminal-hacker": "hut12-dark",
   "8-bit-pixel": "hut12-dark",
   "cyberpunk-neon": "hut12-dark",
-  "luxury-dark-gold": "hut12-dark",
+  "luxury-dark-gold": "hut12-dark"
 };
 
 export function migratePreset(raw: string | undefined): ThemePreset {
@@ -167,7 +167,7 @@ export function sanitizeSiteConfig(config: Partial<SiteConfig>): Partial<SiteCon
     cardStyle: migrateCardStyle(config.cardStyle as string),
     buttonStyle: migrateButtonStyle(config.buttonStyle as string),
     borderRadius: migrateBorderRadius(config.borderRadius as string),
-    fontFamily: migrateFontFamily(config.fontFamily),
+    fontFamily: migrateFontFamily(config.fontFamily)
   };
 }
 

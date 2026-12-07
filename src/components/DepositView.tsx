@@ -1,17 +1,16 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useGatedInterval } from "../hooks/useGatedInterval";
-import { SubscriptionItem, UserProfile } from "../types";
+import { UserProfile } from "../types";
 import {
   ArrowLeft,
   Smartphone,
   XCircle,
   CheckCircle,
-  Cpu,
   Copy,
   ShieldCheck,
   Clock,
   BadgeInfo,
-  InfoIcon,
+  InfoIcon
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCurrency } from "../currency";
@@ -20,11 +19,8 @@ import { Button } from "./ui/button";
 
 interface DepositViewProps {
   userProfile: UserProfile;
-  items: SubscriptionItem[];
   siteConfig?: any;
   onDepositSuccess: (newProfile: UserProfile) => void;
-  onGpuSuccess: (newSub: any, CostAmount: number) => void;
-  preselectedItem?: SubscriptionItem | null;
   onBack?: () => void;
 }
 
@@ -49,7 +45,7 @@ function PhoneField({
   label,
   value,
   onChange,
-  readOnly,
+  readOnly
 }: {
   label: string;
   value: string;
@@ -84,20 +80,12 @@ function PhoneField({
   );
 }
 
-export default function DepositView({
-  userProfile,
-  items,
-  siteConfig,
-  onDepositSuccess,
-  onGpuSuccess,
-  preselectedItem = null,
-  onBack,
-}: DepositViewProps) {
-  const [payType, setPayType] = useState<"balance" | "gpu">(preselectedItem ? "gpu" : "balance");
-  const [selectedGpu, setSelectedGpu] = useState<SubscriptionItem | null>(preselectedItem);
+export default function DepositView({ userProfile, siteConfig, onDepositSuccess, onBack }: DepositViewProps) {
   const [depositAmount, setDepositAmount] = useState<number>(0);
   const { formatCurrency } = useCurrency();
-  const [mobileNumber, setMobileNumber] = useState<string>(userProfile.phone || "");
+  const [mobileNumber, setMobileNumber] = useState<string>(
+    /^\d{9,10}$/.test(userProfile.phone || "") ? userProfile.phone : ""
+  );
 
   const config = {
     allowAutoDeposit: true,
@@ -107,7 +95,7 @@ export default function DepositView({
     airtelReceiverPhone: "",
     airtelReceiverName: "",
     usdtRate: 3700,
-    ...siteConfig,
+    ...siteConfig
   };
 
   const autoEnabled = config.allowAutoDeposit !== false;
@@ -133,7 +121,7 @@ export default function DepositView({
     autoEnabled ? "auto" : manualEnabled ? "manual" : "usdt"
   );
 
-  const [senderPhone, setSenderPhone] = useState(userProfile.phone || "");
+  const [senderPhone, setSenderPhone] = useState(/^\d{9,10}$/.test(userProfile.phone || "") ? userProfile.phone : "");
   const [manualAmount, setManualAmount] = useState<number>(0);
   const [usdtAmountUSD, setUsdtAmountUSD] = useState<string>("0");
   const [manualRef, setManualRef] = useState("");
@@ -144,15 +132,6 @@ export default function DepositView({
   const [errorMsg, setErrorMsg] = useState("");
   const [currentTransId, setCurrentTransId] = useState<string | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<"IDLE" | "PENDING" | "SUCCESSFUL" | "FAILED">("IDLE");
-
-  useEffect(() => {
-    if (preselectedItem) {
-      setSelectedGpu(preselectedItem);
-      setPayType("gpu");
-    } else {
-      setPayType("balance");
-    }
-  }, [preselectedItem]);
 
   const backoffRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -179,7 +158,7 @@ export default function DepositView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ trans_id: currentTransId }),
-        signal: ctrl.signal,
+        signal: ctrl.signal
       });
       if (ctrl.signal.aborted) return;
       if (res.ok) {
@@ -189,18 +168,18 @@ export default function DepositView({
           toast.success("Payment confirmed. Your account has been updated.");
           const finalAmt =
             depositMode === "usdt"
-              ? payType === "gpu" ? selectedGpu?.amount || 0 : usdtValue * config.usdtRate
+              ? usdtValue * config.usdtRate
               : depositMode === "manual"
-              ? payType === "gpu" ? selectedGpu?.amount || 0 : manualAmount
-              : payType === "gpu" ? selectedGpu?.amount || 0 : depositAmount;
-          if (payType === "balance") {
-            if (data.profile) onDepositSuccess(data.profile);
-            else {
-              const fallbackProfile = { ...userProfile, rechargeBalance: (userProfile.rechargeBalance || 0) + finalAmt, totalDeposits: (userProfile.totalDeposits || 0) + finalAmt };
-              onDepositSuccess(fallbackProfile);
-            }
-          } else if (data.subscription) {
-            onGpuSuccess(data.subscription, selectedGpu?.amount || 0);
+                ? manualAmount
+                : depositAmount;
+          if (data.profile) onDepositSuccess(data.profile);
+          else {
+            const fallbackProfile = {
+              ...userProfile,
+              points: (userProfile.points || 0) + finalAmt,
+              totalDeposits: (userProfile.totalDeposits || 0) + finalAmt
+            };
+            onDepositSuccess(fallbackProfile);
           }
         } else if (data.status === "FAILED") {
           setPaymentStatus("FAILED");
@@ -216,9 +195,20 @@ export default function DepositView({
     }
   };
 
-  useGatedInterval(() => { void checkStatus(); }, getBackoff(), { enabled: paymentStatus === "PENDING" && !!currentTransId, visibilityGate: true });
+  useGatedInterval(
+    () => {
+      void checkStatus();
+    },
+    getBackoff(),
+    { enabled: paymentStatus === "PENDING" && !!currentTransId, visibilityGate: true }
+  );
 
-  useEffect(() => () => { if (abortRef.current) abortRef.current.abort(); }, []);
+  useEffect(
+    () => () => {
+      if (abortRef.current) abortRef.current.abort();
+    },
+    []
+  );
 
   const handleStartPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,7 +218,7 @@ export default function DepositView({
       toast.error("Enter a valid mobile money number.");
       return;
     }
-    const finalAmount = payType === "gpu" ? selectedGpu?.amount || 0 : depositAmount;
+    const finalAmount = depositAmount;
     const limitError = getDepositLimitError(finalAmount);
     if (limitError) {
       setErrorMsg(limitError);
@@ -247,9 +237,8 @@ export default function DepositView({
           depositPhone: phoneTrim,
           amount: finalAmount,
           operator,
-          type: payType === "balance" ? "deposit" : "product_activation",
-          itemId: payType === "gpu" ? selectedGpu?.id : undefined,
-        }),
+          type: "deposit"
+        })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Payment dispatch failed.");
@@ -281,12 +270,7 @@ export default function DepositView({
       toast.error("Enter the transaction ID or hash to submit your payment.");
       return;
     }
-    const finalAmount =
-      payType === "gpu"
-        ? selectedGpu?.amount || 0
-        : depositMode === "usdt"
-        ? usdtValue * config.usdtRate
-        : manualAmount;
+    const finalAmount = depositMode === "usdt" ? usdtValue * config.usdtRate : manualAmount;
     const limitError = getDepositLimitError(finalAmount);
     if (limitError) {
       setErrorMsg(limitError);
@@ -311,9 +295,8 @@ export default function DepositView({
           senderPhone: phoneTrim,
           amount: finalAmount,
           operator: detectedOperator,
-          transId: refTrim,
-          itemId: payType === "gpu" ? selectedGpu?.id : undefined,
-        }),
+          transId: refTrim
+        })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Proof submission failed.");
@@ -329,17 +312,7 @@ export default function DepositView({
   };
 
   const finalAmount =
-    depositMode === "usdt"
-      ? payType === "gpu"
-        ? selectedGpu?.amount || 0
-        : usdtValue * config.usdtRate
-      : depositMode === "manual"
-      ? payType === "gpu"
-        ? selectedGpu?.amount || 0
-        : manualAmount
-      : payType === "gpu"
-      ? selectedGpu?.amount || 0
-      : depositAmount;
+    depositMode === "usdt" ? usdtValue * config.usdtRate : depositMode === "manual" ? manualAmount : depositAmount;
 
   const inputCls = fieldShell;
   const moneyInputCls = `${fieldShell} tabular-nums`;
@@ -401,12 +374,12 @@ export default function DepositView({
       onClick={onClick}
       aria-pressed={active}
       className={`flex flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-[9px] px-1 py-2.5 transition-colors ${
-        active
-          ? "bg-[var(--theme-card-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]"
-          : "hover:bg-[var(--theme-card-bg)]/40"
+        active ? "bg-[var(--theme-card-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]" : "hover:bg-[var(--theme-card-bg)]/40"
       }`}
     >
-      <span className={`flex h-7 items-center justify-center transition-opacity ${active ? "opacity-100" : "opacity-45"}`}>
+      <span
+        className={`flex h-7 items-center justify-center transition-opacity ${active ? "opacity-100" : "opacity-45"}`}
+      >
         {icon}
       </span>
       <span
@@ -417,7 +390,9 @@ export default function DepositView({
         {label}
       </span>
       {sub ? (
-        <span className={`text-[9px] font-sans font-semibold leading-none ${active ? "text-[var(--theme-primary)]" : "opacity-35"}`}>
+        <span
+          className={`text-[9px] font-sans font-semibold leading-none ${active ? "text-[var(--theme-primary)]" : "opacity-35"}`}
+        >
           {sub}
         </span>
       ) : null}
@@ -439,33 +414,10 @@ export default function DepositView({
           <div className="min-w-0">
             <h1 className="truncate font-display text-[22px] font-black leading-none tracking-tight">Add funds</h1>
             <p className="mt-1 text-[11.5px] font-sans font-medium opacity-50">
-              Trading capital {formatCurrency(userProfile.rechargeBalance || 0)}
+              Balance {formatCurrency(userProfile.points || 0)}
             </p>
           </div>
         </div>
-
-        {payType === "gpu" && selectedGpu && (
-          <div className="flex items-center gap-2.5 rounded-[10px] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-2.5">
-            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[8px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]">
-              {selectedGpu.imageUrl ? (
-                <img src={selectedGpu.imageUrl} alt={selectedGpu.name} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-[var(--theme-primary)] opacity-60">
-                  <Cpu className="h-4 w-4" />
-                </div>
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-bold leading-tight">{selectedGpu.name}</p>
-              <p className="mt-0.5 text-[11px] font-medium opacity-45">
-                {formatCurrency(selectedGpu.dailyYield)}/day · {selectedGpu.duration} days
-              </p>
-            </div>
-            <p className="shrink-0 text-[13px] font-bold tabular-nums text-[var(--theme-primary)]">
-              {formatCurrency(selectedGpu.amount)}
-            </p>
-          </div>
-        )}
       </div>
 
       {paymentStatus === "IDLE" ? (
@@ -474,13 +426,32 @@ export default function DepositView({
             {autoEnabled && (
               <PillBtn
                 active={depositMode === "auto"}
-                onClick={() => { setDepositMode("auto"); setErrorMsg(""); }}
+                onClick={() => {
+                  setDepositMode("auto");
+                  setErrorMsg("");
+                }}
                 label="Instant"
                 sub=""
                 icon={
                   <span className="flex items-center gap-1">
-                    {config.mtnLogoUrl ? <img src={config.mtnLogoUrl} alt="MTN" className="h-6 w-6 rounded-full bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFCC00] text-[8px] font-black text-black">MTN</span>}
-                    {config.airtelLogoUrl ? <img src={config.airtelLogoUrl} alt="Airtel" className="h-6 w-6 rounded-full bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FF0000] text-[8px] font-black text-white">Air</span>}
+                    {config.mtnLogoUrl ? (
+                      <img src={config.mtnLogoUrl} alt="MTN" className="h-6 w-6 rounded-full bg-white object-contain" />
+                    ) : (
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFCC00] text-[8px] font-black text-black">
+                        MTN
+                      </span>
+                    )}
+                    {config.airtelLogoUrl ? (
+                      <img
+                        src={config.airtelLogoUrl}
+                        alt="Airtel"
+                        className="h-6 w-6 rounded-full bg-white object-contain"
+                      />
+                    ) : (
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FF0000] text-[8px] font-black text-white">
+                        Air
+                      </span>
+                    )}
                   </span>
                 }
               />
@@ -488,27 +459,51 @@ export default function DepositView({
             {manualEnabled && (
               <PillBtn
                 active={depositMode === "manual"}
-                onClick={() => { setDepositMode("manual"); setErrorMsg(""); }}
+                onClick={() => {
+                  setDepositMode("manual");
+                  setErrorMsg("");
+                }}
                 label="Transfer"
                 sub="5-15 min"
                 icon={
                   <span className="flex items-center gap-1">
-                    {config.mtnLogoUrl ? <img src={config.mtnLogoUrl} alt="MTN" className="h-6 w-6 rounded-full bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFCC00] text-[8px] font-black text-black">MTN</span>}
-                    {config.airtelLogoUrl ? <img src={config.airtelLogoUrl} alt="Airtel" className="h-6 w-6 rounded-full bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FF0000] text-[8px] font-black text-white">Air</span>}
+                    {config.mtnLogoUrl ? (
+                      <img src={config.mtnLogoUrl} alt="MTN" className="h-6 w-6 rounded-full bg-white object-contain" />
+                    ) : (
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFCC00] text-[8px] font-black text-black">
+                        MTN
+                      </span>
+                    )}
+                    {config.airtelLogoUrl ? (
+                      <img
+                        src={config.airtelLogoUrl}
+                        alt="Airtel"
+                        className="h-6 w-6 rounded-full bg-white object-contain"
+                      />
+                    ) : (
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FF0000] text-[8px] font-black text-white">
+                        Air
+                      </span>
+                    )}
                   </span>
                 }
               />
             )}
             <PillBtn
               active={depositMode === "usdt"}
-              onClick={() => { setDepositMode("usdt"); setErrorMsg(""); }}
+              onClick={() => {
+                setDepositMode("usdt");
+                setErrorMsg("");
+              }}
               label="USDT"
               sub={config.usdtNetwork || "TRC20"}
               icon={
                 config.usdtLogoUrl ? (
                   <img src={config.usdtLogoUrl} alt="USDT" className="h-6 w-6 rounded-full bg-white object-contain" />
                 ) : (
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#26A17B] text-[10px] font-black text-white">₮</span>
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#26A17B] text-[10px] font-black text-white">
+                    ₮
+                  </span>
                 )
               }
             />
@@ -533,18 +528,19 @@ export default function DepositView({
                       inputMode="numeric"
                       required
                       aria-label="Amount in Ugandan shillings"
-                      disabled={payType === "gpu"}
-                      value={payType === "gpu" ? withThousands(String(selectedGpu?.amount || 0)) : withThousands(String(depositAmount))}
+                      value={withThousands(String(depositAmount))}
                       onChange={(e) => setDepositAmount(Number(digitsOnly(e.target.value)) || 0)}
                       className={`${moneyInputCls} pr-14`}
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold opacity-35">UGX</span>
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold opacity-35">
+                      UGX
+                    </span>
                   </div>
                 </Field>
 
                 <p className="text-[11px] font-medium leading-relaxed opacity-40">{footerNote}</p>
 
-                <Button variant="primary" size="md" type="submit" loading={isSubmitting} disabled={payType === "gpu" && !selectedGpu} className="w-full">
+                <Button variant="primary" size="md" type="submit" loading={isSubmitting} className="w-full">
                   Deposit
                 </Button>
               </form>
@@ -557,9 +553,19 @@ export default function DepositView({
                     <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/60 px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.08em] opacity-40">MTN</p>
-                        <p className="mt-0.5 select-all truncate text-[13px] font-bold tabular-nums">{config.mtnReceiverPhone}</p>
+                        <p className="mt-0.5 select-all truncate text-[13px] font-bold tabular-nums">
+                          {config.mtnReceiverPhone}
+                        </p>
                       </div>
-                      <button type="button" aria-label="Copy MTN number" onClick={() => { navigator.clipboard.writeText(config.mtnReceiverPhone); toast.success("Copied"); }} className="shrink-0 cursor-pointer opacity-45 transition-opacity hover:opacity-100">
+                      <button
+                        type="button"
+                        aria-label="Copy MTN number"
+                        onClick={() => {
+                          navigator.clipboard.writeText(config.mtnReceiverPhone);
+                          toast.success("Copied");
+                        }}
+                        className="shrink-0 cursor-pointer opacity-45 transition-opacity hover:opacity-100"
+                      >
                         <Copy className="h-4 w-4" />
                       </button>
                     </div>
@@ -568,9 +574,19 @@ export default function DepositView({
                     <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/60 px-3 py-2.5">
                       <div className="min-w-0">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.08em] opacity-40">Airtel</p>
-                        <p className="mt-0.5 select-all truncate text-[13px] font-bold tabular-nums">{config.airtelReceiverPhone}</p>
+                        <p className="mt-0.5 select-all truncate text-[13px] font-bold tabular-nums">
+                          {config.airtelReceiverPhone}
+                        </p>
                       </div>
-                      <button type="button" aria-label="Copy Airtel number" onClick={() => { navigator.clipboard.writeText(config.airtelReceiverPhone); toast.success("Copied"); }} className="shrink-0 cursor-pointer opacity-45 transition-opacity hover:opacity-100">
+                      <button
+                        type="button"
+                        aria-label="Copy Airtel number"
+                        onClick={() => {
+                          navigator.clipboard.writeText(config.airtelReceiverPhone);
+                          toast.success("Copied");
+                        }}
+                        className="shrink-0 cursor-pointer opacity-45 transition-opacity hover:opacity-100"
+                      >
                         <Copy className="h-4 w-4" />
                       </button>
                     </div>
@@ -583,24 +599,32 @@ export default function DepositView({
                       type="text"
                       inputMode="numeric"
                       required
-                      disabled={payType === "gpu"}
-                      value={payType === "gpu" ? withThousands(String(selectedGpu?.amount || 0)) : withThousands(String(manualAmount))}
+                      value={withThousands(String(manualAmount))}
                       onChange={(e) => setManualAmount(Number(digitsOnly(e.target.value)) || 0)}
                       className={`${moneyInputCls} pr-14`}
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold opacity-35">UGX</span>
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold opacity-35">
+                      UGX
+                    </span>
                   </div>
                 </Field>
 
                 <PhoneField label="Sender number" value={senderPhone} onChange={setSenderPhone} />
 
                 <Field label="Transaction ID">
-                  <input type="text" required placeholder="MP2410..." value={manualRef} onChange={(e) => setManualRef(e.target.value)} className={`${inputCls} font-mono text-[13px]`} />
+                  <input
+                    type="text"
+                    required
+                    placeholder="MP2410..."
+                    value={manualRef}
+                    onChange={(e) => setManualRef(e.target.value)}
+                    className={`${inputCls} font-mono text-[13px]`}
+                  />
                 </Field>
 
                 <p className="text-[11px] font-medium leading-relaxed opacity-40">{footerNote}</p>
 
-                <Button variant="primary" size="md" type="submit" loading={isSubmitting} disabled={payType === "gpu" && !selectedGpu} className="w-full">
+                <Button variant="primary" size="md" type="submit" loading={isSubmitting} className="w-full">
                   Submit
                 </Button>
               </form>
@@ -616,15 +640,36 @@ export default function DepositView({
 
                 <div className="flex items-center gap-2 rounded-[10px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/60 px-3 py-2.5">
                   {config.usdtLogoUrl ? (
-                    <img src={config.usdtLogoUrl} alt="USDT" className="h-6 w-6 shrink-0 rounded-full bg-white object-contain" />
+                    <img
+                      src={config.usdtLogoUrl}
+                      alt="USDT"
+                      className="h-6 w-6 shrink-0 rounded-full bg-white object-contain"
+                    />
                   ) : (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#26A17B] text-[11px] font-black text-white">₮</span>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#26A17B] text-[11px] font-black text-white">
+                      ₮
+                    </span>
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--theme-text)] opacity-45">USDT address</p>
-                    <p className="mt-0.5 select-all break-all font-mono text-[12px] font-semibold leading-snug">{config.usdtAddress || "Wallet not configured"}</p>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--theme-text)] opacity-45">
+                      USDT address
+                    </p>
+                    <p className="mt-0.5 select-all break-all font-mono text-[12px] font-semibold leading-snug">
+                      {config.usdtAddress || "Wallet not configured"}
+                    </p>
                   </div>
-                  <button type="button" aria-label="Copy wallet address" disabled={!config.usdtAddress} onClick={() => { if (config.usdtAddress) { navigator.clipboard.writeText(config.usdtAddress); toast.success("Copied"); } }} className="shrink-0 cursor-pointer opacity-45 transition-opacity hover:opacity-100 disabled:opacity-30">
+                  <button
+                    type="button"
+                    aria-label="Copy wallet address"
+                    disabled={!config.usdtAddress}
+                    onClick={() => {
+                      if (config.usdtAddress) {
+                        navigator.clipboard.writeText(config.usdtAddress);
+                        toast.success("Copied");
+                      }
+                    }}
+                    className="shrink-0 cursor-pointer opacity-45 transition-opacity hover:opacity-100 disabled:opacity-30"
+                  >
                     <Copy className="h-4 w-4" />
                   </button>
                 </div>
@@ -636,10 +681,9 @@ export default function DepositView({
                       type="text"
                       inputMode="decimal"
                       required
-                      disabled={payType === "gpu"}
                       placeholder="0"
                       aria-label="Amount in US dollars"
-                      value={payType === "gpu" ? ((selectedGpu?.amount || 0) / (config.usdtRate || 3700)).toFixed(2) : usdtAmountUSD}
+                      value={usdtAmountUSD}
                       onChange={(e) => {
                         const next = e.target.value.replace(/[^0-9.]/g, "");
                         const [whole, ...rest] = next.split(".");
@@ -654,15 +698,22 @@ export default function DepositView({
                 </Field>
 
                 <Field label="Transaction hash">
-                  <input type="text" required placeholder="0x..." value={manualRef} onChange={(e) => setManualRef(e.target.value)} className={`${inputCls} font-mono text-[13px]`} />
+                  <input
+                    type="text"
+                    required
+                    placeholder="0x..."
+                    value={manualRef}
+                    onChange={(e) => setManualRef(e.target.value)}
+                    className={`${inputCls} font-mono text-[13px]`}
+                  />
                 </Field>
 
                 <p className="text-[11px] font-medium leading-relaxed opacity-40">
-                  Send exactly ${(finalAmount / (config.usdtRate || 3700)).toFixed(2)} USDT to the address above, then paste the
-                  transaction hash. Deposits are credited after blockchain confirmation.
+                  Send exactly ${(finalAmount / (config.usdtRate || 3700)).toFixed(2)} USDT to the address above, then
+                  paste the transaction hash. Deposits are credited after blockchain confirmation.
                 </p>
 
-                <Button variant="primary" size="md" type="submit" loading={isSubmitting} disabled={payType === "gpu" && !selectedGpu} className="w-full">
+                <Button variant="primary" size="md" type="submit" loading={isSubmitting} className="w-full">
                   Submit
                 </Button>
               </form>
@@ -682,20 +733,22 @@ export default function DepositView({
               <>Matching {formatCurrency(finalAmount)} against the receiver number.</>
             )}
           </p>
-          {currentTransId ? <p className="mt-3 truncate font-mono text-[11px] font-semibold text-[var(--theme-primary)]">{currentTransId}</p> : null}
+          {currentTransId ? (
+            <p className="mt-3 truncate font-mono text-[11px] font-semibold text-[var(--theme-primary)]">
+              {currentTransId}
+            </p>
+          ) : null}
         </div>
       ) : paymentStatus === "SUCCESSFUL" ? (
         <div className="mt-4 rounded-[16px] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-6 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-500">
             <CheckCircle className="h-6 w-6" />
           </div>
-          <p className="mt-4 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-500">
-            {payType === "gpu" ? "Product active" : "Deposit complete"}
+          <p className="mt-4 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-500">Deposit complete</p>
+          <p className="mt-1 font-display text-[26px] font-black leading-none tracking-tight tabular-nums">
+            {formatCurrency(finalAmount)}
           </p>
-          <p className="mt-1 font-display text-[26px] font-black leading-none tracking-tight tabular-nums">{formatCurrency(finalAmount)}</p>
-          <p className="mt-2 text-[12px] font-medium opacity-50">
-            {payType === "gpu" ? <>{selectedGpu?.name || "Your product"} is now earning daily.</> : <>Added to your trading capital.</>}
-          </p>
+          <p className="mt-2 text-[12px] font-medium opacity-50">Added to your balance.</p>
           <div className="mx-auto mt-4 max-w-[17rem] space-y-1.5 text-left">
             <div className="flex items-center justify-between gap-3 text-[12px]">
               <span className="opacity-45">Paid</span>
@@ -710,7 +763,10 @@ export default function DepositView({
               <span className="truncate font-mono text-[11px] font-semibold">{currentTransId || "—"}</span>
             </div>
           </div>
-          <button onClick={onBack} className="mt-5 w-full cursor-pointer rounded-[10px] bg-[var(--theme-primary)] py-3 font-sans text-[14px] font-extrabold text-[var(--theme-on-primary)] transition-all active:scale-[0.99]">
+          <button
+            onClick={onBack}
+            className="mt-5 w-full cursor-pointer rounded-[10px] bg-[var(--theme-primary)] py-3 font-sans text-[14px] font-extrabold text-[var(--theme-on-primary)] transition-all active:scale-[0.99]"
+          >
             Done
           </button>
         </div>
@@ -720,13 +776,26 @@ export default function DepositView({
             <XCircle className="h-6 w-6" />
           </div>
           <p className="mt-4 text-[14px] font-bold">Payment not completed</p>
-          <p className="mt-1 text-[12px] font-medium leading-relaxed opacity-50">{errorMsg || "We could not confirm this payment."}</p>
-          {currentTransId ? <p className="mt-2 font-mono text-[11px] font-semibold text-[var(--theme-primary)]">{currentTransId}</p> : null}
+          <p className="mt-1 text-[12px] font-medium leading-relaxed opacity-50">
+            {errorMsg || "We could not confirm this payment."}
+          </p>
+          {currentTransId ? (
+            <p className="mt-2 font-mono text-[11px] font-semibold text-[var(--theme-primary)]">{currentTransId}</p>
+          ) : null}
           <div className="mt-5 flex gap-2">
-            <button onClick={() => { setPaymentStatus("IDLE"); setErrorMsg(""); }} className="flex-1 cursor-pointer rounded-[10px] border border-[var(--theme-card-border)] py-2.5 text-[13px] font-bold transition-colors hover:border-[var(--theme-primary)]/40">
+            <button
+              onClick={() => {
+                setPaymentStatus("IDLE");
+                setErrorMsg("");
+              }}
+              className="flex-1 cursor-pointer rounded-[10px] border border-[var(--theme-card-border)] py-2.5 text-[13px] font-bold transition-colors hover:border-[var(--theme-primary)]/40"
+            >
               Try again
             </button>
-            <button onClick={onBack} className="flex-1 cursor-pointer rounded-[10px] bg-[var(--theme-primary)] py-2.5 text-[13px] font-bold text-[var(--theme-on-primary)]">
+            <button
+              onClick={onBack}
+              className="flex-1 cursor-pointer rounded-[10px] bg-[var(--theme-primary)] py-2.5 text-[13px] font-bold text-[var(--theme-on-primary)]"
+            >
               Back
             </button>
           </div>

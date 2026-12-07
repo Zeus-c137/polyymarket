@@ -1,24 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useGatedInterval } from "../hooks/useGatedInterval";
-import { UserProfile, SubscribedNode } from "../types";
-import {
-  ArrowLeft,
-  Phone,
-  Copy,
-  AlertTriangle,
-  CheckCircle2,
-  Info,
-  ArrowUpRight,
-} from "lucide-react";
+import { UserProfile } from "../types";
+import { ArrowLeft, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { toast } from "sonner";
 import { useCurrency } from "../currency";
-import VisaMetricCard from "./VisaMetricCard";
 import { Button } from "./ui/button";
 
 interface WithdrawViewProps {
   userProfile: UserProfile;
   siteConfig?: any;
-  activeNodes?: SubscribedNode[];
   onBack: () => void;
   onProfileUpdate: (p: UserProfile) => void;
 }
@@ -32,7 +22,7 @@ function PhoneField({
   label,
   value,
   onChange,
-  readOnly,
+  readOnly
 }: {
   label: string;
   value: string;
@@ -70,13 +60,7 @@ function PhoneField({
   );
 }
 
-export default function WithdrawView({
-  userProfile,
-  siteConfig,
-  activeNodes = [],
-  onBack,
-  onProfileUpdate,
-}: WithdrawViewProps) {
+export default function WithdrawView({ userProfile, siteConfig, onBack, onProfileUpdate }: WithdrawViewProps) {
   const { formatCurrency, exchangeRate } = useCurrency();
 
   const minimumWithdrawal =
@@ -90,7 +74,9 @@ export default function WithdrawView({
   const [withdrawOperator, setWithdrawOperator] = useState<"MTN" | "Airtel" | "USDT">(
     (userProfile.operator as any) || "MTN"
   );
-  const [withdrawalPhone, setWithdrawalPhone] = useState(userProfile.phone || "");
+  const [withdrawalPhone, setWithdrawalPhone] = useState(
+    /^\d{9,10}$/.test(userProfile.phone || "") ? userProfile.phone : ""
+  );
   const [usdtAddress, setUsdtAddress] = useState(userProfile.usdtAddress || "");
   const [paymentStatus, setPaymentStatus] = useState<"IDLE" | "PENDING" | "SUCCESSFUL" | "FAILED">("IDLE");
   const [transactionId, setTransactionId] = useState<string | null>(null);
@@ -101,7 +87,7 @@ export default function WithdrawView({
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    setWithdrawalPhone(userProfile.phone || "");
+    setWithdrawalPhone(/^\d{9,10}$/.test(userProfile.phone || "") ? userProfile.phone : "");
     setUsdtAddress(userProfile.usdtAddress || "");
     setWithdrawOperator((userProfile.operator as any) || "MTN");
   }, [userProfile]);
@@ -132,7 +118,7 @@ export default function WithdrawView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ trans_id: transactionId }),
-        signal: ctrl.signal,
+        signal: ctrl.signal
       });
       if (ctrl.signal.aborted || !response.ok) return;
       const data = await response.json();
@@ -148,26 +134,33 @@ export default function WithdrawView({
         else await refreshProfile();
         toast.error("Withdrawal failed. Your balance has been updated.");
       } else {
-        setPollDelay((delay) => delay === 3000 ? 5000 : 10000);
+        setPollDelay((delay) => (delay === 3000 ? 5000 : 10000));
       }
     } catch (err: unknown) {
       if ((err as Error)?.name !== "AbortError") console.error("Error polling withdrawal status:", err);
     }
   };
 
-  useGatedInterval(() => { void checkStatus(); }, pollDelay, {
-    enabled: paymentStatus === "PENDING" && !!transactionId,
-    visibilityGate: true,
-  });
+  useGatedInterval(
+    () => {
+      void checkStatus();
+    },
+    pollDelay,
+    {
+      enabled: paymentStatus === "PENDING" && !!transactionId,
+      visibilityGate: true
+    }
+  );
 
-  useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    []
+  );
 
   const handleWithdrawal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeNodes || activeNodes.length === 0) {
-      toast.error("Purchase a product before requesting a withdrawal.");
-      return;
-    }
     if (!Number.isInteger(pointsToWithdraw) || pointsToWithdraw < minimumWithdrawal) {
       toast.error(`The minimum withdrawal is ${formatCurrency(minimumWithdrawal)}.`);
       return;
@@ -202,8 +195,8 @@ export default function WithdrawView({
           phone: userProfile.phone,
           amount: pointsToWithdraw,
           operator: withdrawOperator,
-          withdrawPhone: withdrawOperator === "USDT" ? usdtAddress : withdrawalPhone,
-        }),
+          withdrawPhone: withdrawOperator === "USDT" ? usdtAddress : withdrawalPhone
+        })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Withdrawal rejected.");
@@ -214,22 +207,36 @@ export default function WithdrawView({
       if (data.status === "FAILED") setErrorMsg(data.error || "The withdrawal failed. Your balance has been updated.");
       else if (data.status !== "SUCCESSFUL" && data.status !== "FAILED" && !canPoll) {
         setTrackingUnavailable(true);
-        setErrorMsg("We received your request but could not get a tracking ID. Refresh your balance or contact support before trying again.");
+        setErrorMsg(
+          "We received your request but could not get a tracking ID. Refresh your balance or contact support before trying again."
+        );
       }
-      setPaymentStatus(data.status === "SUCCESSFUL" ? "SUCCESSFUL" : data.status === "FAILED" || !canPoll ? "FAILED" : "PENDING");
+      setPaymentStatus(
+        data.status === "SUCCESSFUL" ? "SUCCESSFUL" : data.status === "FAILED" || !canPoll ? "FAILED" : "PENDING"
+      );
       if (data.status === "FAILED") toast.error("Withdrawal failed. Your balance has been updated.");
       else if (!canPoll && data.status !== "SUCCESSFUL") {
-        try { await refreshProfile(); } catch { /* Keep the tracking issue visible. */ }
+        try {
+          await refreshProfile();
+        } catch {
+          /* Keep the tracking issue visible. */
+        }
         toast.error("We couldn’t track this withdrawal. Check your balance before trying again.");
-      }
-      else if (data.status === "SUCCESSFUL") toast.success("Withdrawal completed successfully.");
-      else toast.success(data.mode === "manual" || withdrawOperator === "USDT"
-        ? "Withdrawal request submitted. We’ll update you after review."
-        : "Withdrawal request sent. Waiting for provider confirmation.");
+      } else if (data.status === "SUCCESSFUL") toast.success("Withdrawal completed successfully.");
+      else
+        toast.success(
+          data.mode === "manual" || withdrawOperator === "USDT"
+            ? "Withdrawal request submitted. We’ll update you after review."
+            : "Withdrawal request sent. Waiting for provider confirmation."
+        );
       setPointsToWithdraw(0);
     } catch (err: any) {
       setPaymentStatus("IDLE");
-      try { await refreshProfile(); } catch { /* Keep the original withdrawal error visible. */ }
+      try {
+        await refreshProfile();
+      } catch {
+        /* Keep the original withdrawal error visible. */
+      }
       toast.error(err.message || "Something went wrong.");
     } finally {
       setIsWithdrawing(false);
@@ -240,14 +247,34 @@ export default function WithdrawView({
   const feeAmount = Math.floor(pointsToWithdraw * (feePct / 100));
   const payout = Math.max(0, pointsToWithdraw - feeAmount);
   const isManualPayout = withdrawalMode === "manual" || withdrawOperator === "USDT";
-  const statusTitle = paymentStatus === "PENDING" ? "Withdrawal processing" : paymentStatus === "FAILED" ? trackingUnavailable ? "Unable to track withdrawal" : "Withdrawal failed" : "Withdrawal complete";
-  const statusDescription = paymentStatus === "FAILED"
-    ? errorMsg
-    : paymentStatus === "PENDING"
-    ? `${formatCurrency(lastPayout)} requested. ${isManualPayout ? "Awaiting admin approval." : "Waiting for provider confirmation."}`
-    : "Your withdrawal is settled. Check your balance and destination for the final amount.";
-  const statusLabel = trackingUnavailable ? "Unknown" : paymentStatus === "SUCCESSFUL" ? "Completed" : paymentStatus === "FAILED" ? "Failed" : "Pending";
-  const statusColor = trackingUnavailable ? "text-[var(--theme-text)] opacity-60" : paymentStatus === "SUCCESSFUL" ? "text-emerald-600" : paymentStatus === "FAILED" ? "text-rose-600" : "text-amber-600";
+  const statusTitle =
+    paymentStatus === "PENDING"
+      ? "Withdrawal processing"
+      : paymentStatus === "FAILED"
+        ? trackingUnavailable
+          ? "Unable to track withdrawal"
+          : "Withdrawal failed"
+        : "Withdrawal complete";
+  const statusDescription =
+    paymentStatus === "FAILED"
+      ? errorMsg
+      : paymentStatus === "PENDING"
+        ? `${formatCurrency(lastPayout)} requested. ${isManualPayout ? "Awaiting admin approval." : "Waiting for provider confirmation."}`
+        : "Your withdrawal is settled. Check your balance and destination for the final amount.";
+  const statusLabel = trackingUnavailable
+    ? "Unknown"
+    : paymentStatus === "SUCCESSFUL"
+      ? "Completed"
+      : paymentStatus === "FAILED"
+        ? "Failed"
+        : "Pending";
+  const statusColor = trackingUnavailable
+    ? "text-[var(--theme-text)] opacity-60"
+    : paymentStatus === "SUCCESSFUL"
+      ? "text-emerald-600"
+      : paymentStatus === "FAILED"
+        ? "text-rose-600"
+        : "text-amber-600";
 
   const PillBtn: React.FC<{
     active: boolean;
@@ -261,12 +288,12 @@ export default function WithdrawView({
       onClick={onClick}
       aria-pressed={active}
       className={`flex flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-[9px] px-1 py-2.5 transition-colors ${
-        active
-          ? "bg-[var(--theme-card-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]"
-          : "hover:bg-[var(--theme-card-bg)]/40"
+        active ? "bg-[var(--theme-card-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.18)]" : "hover:bg-[var(--theme-card-bg)]/40"
       }`}
     >
-      <span className={`flex h-7 items-center justify-center transition-opacity ${active ? "opacity-100" : "opacity-45"}`}>
+      <span
+        className={`flex h-7 items-center justify-center transition-opacity ${active ? "opacity-100" : "opacity-45"}`}
+      >
         {icon}
       </span>
       <span
@@ -277,7 +304,9 @@ export default function WithdrawView({
         {label}
       </span>
       {sub ? (
-        <span className={`text-[9px] font-sans font-semibold leading-none ${active ? "text-[var(--theme-primary)]" : "opacity-35"}`}>
+        <span
+          className={`text-[9px] font-sans font-semibold leading-none ${active ? "text-[var(--theme-primary)]" : "opacity-35"}`}
+        >
           {sub}
         </span>
       ) : null}
@@ -307,7 +336,10 @@ export default function WithdrawView({
       <div className="min-h-[100dvh] select-none px-4 pb-8 pt-4 text-[var(--theme-text)]">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => { setPaymentStatus("IDLE"); onBack(); }}
+            onClick={() => {
+              setPaymentStatus("IDLE");
+              onBack();
+            }}
             aria-label="Go back"
             className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] transition-all hover:border-[var(--theme-primary)]/40 active:scale-95"
           >
@@ -315,7 +347,9 @@ export default function WithdrawView({
           </button>
           <div className="min-w-0">
             <h1 className="truncate font-display text-[22px] font-black leading-none tracking-tight">Withdraw funds</h1>
-            <p className="mt-1 text-[11.5px] font-sans font-medium opacity-50">Withdrawable balance {formatCurrency(userProfile.points || 0)}</p>
+            <p className="mt-1 text-[11.5px] font-sans font-medium opacity-50">
+              Balance {formatCurrency(userProfile.points || 0)}
+            </p>
           </div>
         </div>
 
@@ -361,7 +395,10 @@ export default function WithdrawView({
           </div>
 
           <button
-            onClick={() => { setPaymentStatus("IDLE"); onBack(); }}
+            onClick={() => {
+              setPaymentStatus("IDLE");
+              onBack();
+            }}
             className="mt-5 w-full cursor-pointer rounded-[10px] bg-[var(--theme-primary)] py-3 font-sans text-[14px] font-extrabold text-[var(--theme-on-primary)] transition-all active:scale-[0.99]"
           >
             {paymentStatus === "PENDING" ? "Back to account" : "Done"}
@@ -384,7 +421,9 @@ export default function WithdrawView({
         </button>
         <div className="min-w-0">
           <h1 className="truncate font-display text-[22px] font-black leading-none tracking-tight">Withdraw funds</h1>
-          <p className="mt-1 text-[11.5px] font-sans font-medium opacity-50">Withdrawable balance {formatCurrency(userProfile.points || 0)}</p>
+          <p className="mt-1 text-[11.5px] font-sans font-medium opacity-50">
+            Balance {formatCurrency(userProfile.points || 0)}
+          </p>
         </div>
       </div>
 
@@ -397,8 +436,24 @@ export default function WithdrawView({
             sub=""
             icon={
               <span className="flex items-center gap-1">
-                {siteConfig?.mtnLogoUrl ? <img src={siteConfig.mtnLogoUrl} alt="MTN" className="h-6 w-6 rounded-full bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFCC00] text-[8px] font-black text-black">MTN</span>}
-                {siteConfig?.airtelLogoUrl ? <img src={siteConfig.airtelLogoUrl} alt="Airtel" className="h-6 w-6 rounded-full bg-white object-contain" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FF0000] text-[8px] font-black text-white">Air</span>}
+                {siteConfig?.mtnLogoUrl ? (
+                  <img src={siteConfig.mtnLogoUrl} alt="MTN" className="h-6 w-6 rounded-full bg-white object-contain" />
+                ) : (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FFCC00] text-[8px] font-black text-black">
+                    MTN
+                  </span>
+                )}
+                {siteConfig?.airtelLogoUrl ? (
+                  <img
+                    src={siteConfig.airtelLogoUrl}
+                    alt="Airtel"
+                    className="h-6 w-6 rounded-full bg-white object-contain"
+                  />
+                ) : (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FF0000] text-[8px] font-black text-white">
+                    Air
+                  </span>
+                )}
               </span>
             }
           />
@@ -411,7 +466,9 @@ export default function WithdrawView({
               siteConfig?.usdtLogoUrl ? (
                 <img src={siteConfig.usdtLogoUrl} alt="USDT" className="h-6 w-6 rounded-full bg-white object-contain" />
               ) : (
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#26A17B] text-[10px] font-black text-white">₮</span>
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#26A17B] text-[10px] font-black text-white">
+                  ₮
+                </span>
               )
             }
           />
@@ -433,9 +490,15 @@ export default function WithdrawView({
                 </label>
                 <div className="flex items-center gap-2 rounded-[10px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/60 px-3 py-2.5">
                   {siteConfig?.usdtLogoUrl ? (
-                    <img src={siteConfig.usdtLogoUrl} alt="USDT" className="h-6 w-6 shrink-0 rounded-full bg-white object-contain" />
+                    <img
+                      src={siteConfig.usdtLogoUrl}
+                      alt="USDT"
+                      className="h-6 w-6 shrink-0 rounded-full bg-white object-contain"
+                    />
                   ) : (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#26A17B] text-[11px] font-black text-white">₮</span>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#26A17B] text-[11px] font-black text-white">
+                      ₮
+                    </span>
                   )}
                   <input
                     type="text"
@@ -461,7 +524,14 @@ export default function WithdrawView({
                 </label>
                 <button
                   type="button"
-                  onClick={() => setPointsToWithdraw(Math.min(userProfile.points || 0, maximumWithdrawal > 0 ? maximumWithdrawal : userProfile.points || 0))}
+                  onClick={() =>
+                    setPointsToWithdraw(
+                      Math.min(
+                        userProfile.points || 0,
+                        maximumWithdrawal > 0 ? maximumWithdrawal : userProfile.points || 0
+                      )
+                    )
+                  }
                   className="cursor-pointer text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--theme-primary)] transition-opacity hover:opacity-70"
                 >
                   Max {formatCurrency(userProfile.points || 0)}
@@ -479,7 +549,7 @@ export default function WithdrawView({
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold opacity-35">UGX</span>
               </div>
               {pointsToWithdraw > 0 && pointsToWithdraw > (userProfile.points || 0) ? (
-                <p className="mt-1 text-[11px] font-semibold text-rose-500">Insufficient withdrawable balance.</p>
+                <p className="mt-1 text-[11px] font-semibold text-rose-500">Insufficient balance.</p>
               ) : null}
             </div>
 
@@ -500,20 +570,6 @@ export default function WithdrawView({
               ) : null}
             </div>
 
-            <p className="flex items-start gap-1.5 text-[11px] font-medium leading-relaxed opacity-40">
-              {activeNodes && activeNodes.length > 0 ? (
-                <>
-                  <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                  <span>Active trading robot verified.</span>
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-amber-500" />
-                  <span>Rent at least one bot to activate withdrawals.</span>
-                </>
-              )}
-            </p>
-
             <p className="text-[11px] font-medium leading-relaxed opacity-40">
               Minimum {formatCurrency(minimumWithdrawal)}
               {maximumWithdrawal > 0 ? ` · maximum ${formatCurrency(maximumWithdrawal)}` : ""}
@@ -528,13 +584,11 @@ export default function WithdrawView({
                 !Number.isInteger(pointsToWithdraw) ||
                 pointsToWithdraw < minimumWithdrawal ||
                 (maximumWithdrawal > 0 && pointsToWithdraw > maximumWithdrawal) ||
-                pointsToWithdraw > (userProfile.points || 0) ||
-                !activeNodes ||
-                activeNodes.length === 0
+                pointsToWithdraw > (userProfile.points || 0)
               }
               className="w-full"
             >
-              {!activeNodes || activeNodes.length === 0 ? "Start a bot first" : "Withdraw"}
+              Withdraw
             </Button>
           </form>
         </div>

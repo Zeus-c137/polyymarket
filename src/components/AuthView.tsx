@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from "react";
-import { UserProfile, SubscriptionItem } from "../types";
+import { UserProfile } from "../types";
 import { useCurrency } from "../currency";
 import {
   Phone,
@@ -12,6 +12,7 @@ import {
   Eye,
   EyeOff,
   User,
+  Hash,
   ChevronLeft,
   ChevronDown,
   ArrowRight,
@@ -23,8 +24,6 @@ import {
   X,
   Info,
   Bot,
-  CalendarDays,
-  ArrowUpRight,
   Activity,
   BarChart3,
   Gauge,
@@ -33,17 +32,20 @@ import {
   Layers,
   Wallet,
   LineChart,
+  Landmark,
+  Trophy,
+  Vote,
+  Globe2
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { BrandLogo } from "./BrandLogo";
+import { AvatarDialog, DiceBearAvatar } from "./AvatarPicker";
+import { DEFAULT_AVATAR_STYLE, avatarStyleOf, diceBearAvatarUrl } from "../utils/avatar";
 import { fixGitHubImageUrl } from "../utils/imageUtils";
-import FloatingProduct from "./FloatingProduct";
 import TelegramLoginButton from "./TelegramLoginButton";
 import { useTelegramLogin } from "../hooks/useTelegramLogin";
 import { useReducedMotion } from "../hooks/useReducedMotion";
-import { TradingViewWidget } from "./TradingViewWidget";
-import botChartArt from "@/src/assets/screenshots/charrt.png";
 
 interface AuthViewProps {
   onAuthSuccess: (profile: UserProfile) => void;
@@ -63,7 +65,7 @@ const PHONE_COUNTRIES = [
   { code: "TZ", name: "Tanzania", dialCode: "+255", flag: "/flags/tanzania.svg", example: "754 123 456" },
   { code: "KE", name: "Kenya", dialCode: "+254", flag: "/flags/kenya.svg", example: "712 345 678" },
   { code: "ZA", name: "South Africa", dialCode: "+27", flag: "/flags/south-africa.svg", example: "71 234 5678" },
-  { code: "NG", name: "Nigeria", dialCode: "+234", flag: "/flags/nigeria.png", example: "803 123 4567" },
+  { code: "NG", name: "Nigeria", dialCode: "+234", flag: "/flags/nigeria.png", example: "803 123 4567" }
 ] as const;
 
 type PhoneCountry = (typeof PHONE_COUNTRIES)[number];
@@ -74,109 +76,104 @@ type PhoneCountry = (typeof PHONE_COUNTRIES)[number];
 
 const MARKETS = [
   {
-    title: "Forex",
-    copy: "Major and minor pairs, tracked around the clock while your cycle runs.",
-    icon: LineChart,
+    title: "Politics",
+    copy: "Elections, policy and public decisions, priced by the crowd.",
+    icon: Landmark
   },
   {
-    title: "Stocks",
-    copy: "Blue-chip and growth listings, followed by strategies built for them.",
-    icon: BarChart3,
+    title: "Sports",
+    copy: "Match outcomes and season questions, one Yes/No at a time.",
+    icon: Trophy
   },
   {
-    title: "CFDs",
-    copy: "Go long or short on price movement without owning the asset.",
-    icon: Activity,
+    title: "Economy",
+    copy: "Rates, inflation and market calls that move real numbers.",
+    icon: LineChart
   },
   {
-    title: "Gold & Commodities",
-    copy: "Hard assets that behave differently from every chart on your screen.",
-    icon: Layers,
-  },
+    title: "Culture",
+    copy: "Awards, releases and the stories everyone is arguing about.",
+    icon: Globe2
+  }
 ];
 
 const STEPS = [
   {
     title: "Create your account",
-    copy: "Register with a phone number and password. No paperwork, no waiting room.",
-    icon: User,
+    copy: "Sign up with your email and password. No paperwork, no waiting room.",
+    icon: User
   },
   {
     title: "Fund your balance",
-    copy: "Deposit once. Your balance is the only thing every strategy draws from.",
-    icon: Wallet,
+    copy: "Deposit once. The same balance stakes polls and funds withdrawals.",
+    icon: Wallet
   },
   {
-    title: "Start a cycle",
-    copy: "Pick a strategy, choose a duration, and let the cycle run its course.",
-    icon: Bot,
-  },
+    title: "Pick a side",
+    copy: "Vote for free, or stake on Yes or No and watch the pool move.",
+    icon: Vote
+  }
 ];
 
 const VISIBILITY = [
   {
-    title: "Clear cycle details",
-    copy: "Duration, allocation and expected daily yield are on the card before you commit.",
-    icon: Gauge,
+    title: "Live odds",
+    copy: "The percentage is the pool ratio, updated as people stake. Nothing is hidden behind a quote.",
+    icon: Gauge
   },
   {
-    title: "Performance tracking",
-    copy: "Follow every cycle from the dashboard. Numbers update as the cycle moves.",
-    icon: BarChart3,
+    title: "Payout preview",
+    copy: "See the multiplier and what your stake would return if the poll closed right now.",
+    icon: Activity
   },
   {
-    title: "Cycle status",
-    copy: "Running, completed or closed. You always know where a cycle stands.",
-    icon: Activity,
+    title: "Your positions",
+    copy: "Open, won, lost or refunded. Every stake is a row you can follow to settlement.",
+    icon: Layers
   },
   {
     title: "Transparent terms",
-    copy: "What a cycle pays and when it ends is written down, not implied.",
-    icon: ShieldCheck,
-  },
+    copy: "Rules, resolution source, rake and the settlement receipt are published with the poll.",
+    icon: ShieldCheck
+  }
 ];
 
 const NAV_ITEMS = [
   { label: "Markets", id: "markets" },
-  { label: "Strategies", id: "bots" },
-  { label: "Cycles", id: "cycles" },
-  { label: "Live", id: "markets-live" },
-  { label: "FAQ", id: "faq" },
+  { label: "How it works", id: "cycles" },
+  { label: "Trust", id: "visibility" },
+  { label: "FAQ", id: "faq" }
 ];
-
-// Live market tape. Kept narrow on purpose — it is a pulse, not a data table.
-const TICKER_SYMBOLS =
-  "FOREXCOM:SPXUSD,FOREXCOM:NSXUSD,FOREXCOM:DJI,FX:EURUSD,BITSTAMP:BTCUSD,BITSTAMP:ETHUSD,CMCMARKETS:GOLD";
 
 const FAQS = [
   {
-    q: "What exactly am I buying?",
-    a: "You are renting a strategy for a fixed number of days. The card shows the allocation, the daily yield and the duration before you confirm.",
+    q: "How are the odds set?",
+    a: "By the pools themselves. The share of money (or votes) on each side is the implied probability, so 62% on Yes means 62% of the pool backed Yes."
   },
   {
-    q: "When do returns show up?",
-    a: "Returns accrue daily while the cycle is running and land in your balance. You can keep them or withdraw once you meet the minimum.",
+    q: "Can I lose money?",
+    a: "On a staked poll, yes. If your side does not win, your stake is gone. Free polls cost nothing and simply count your vote."
   },
   {
-    q: "What happens when a cycle ends?",
-    a: "The cycle closes, the allocation is released back to you, and the strategy stops. You can start a new one whenever you want.",
+    q: "How is the winner decided?",
+    a: "After the poll closes, an outcome is resolved. An admin can settle directly, or a resolution is proposed, confirmed, held through a challenge window and finalized. The poll page shows the receipt."
   },
   {
-    q: "Can I run more than one cycle?",
-    a: "Yes. Your balance can be split across several cycles at once, as long as each one meets its own minimum allocation.",
+    q: "What happens if a poll is voided?",
+    a: "Every open stake is refunded exactly once to the balance, the pools are zeroed, and the poll is marked void with a reason."
+  },
+  {
+    q: "What is a multiplier?",
+    a: "What a stake would return if the poll closed now: (1 - rake) x total pool / your side's pool. It moves as others stake, so it is an estimate, not a promise."
   },
   {
     q: "Is there a minimum deposit?",
-    a: "There is a minimum balance before you can start a cycle. The exact figure is shown on the register screen and inside the dashboard.",
+    a: "Yes. The exact figure is shown on the deposit screen and in the footer of the amount field."
   },
   {
     q: "How do withdrawals work?",
-    a: "Withdrawals are requested from your balance and reviewed by the team. Support can walk you through the first one.",
-  },
-  {
-    q: "Is this for beginners?",
-    a: "Yes, you do not need any trading knowledge to use the platform.",
-  },
+    a: "Request a payout from your balance to Mobile Money or USDT. The minimum, maximum and fee are shown before you confirm."
+  }
 ];
 
 /* ------------------------------------------------------------------ *
@@ -201,13 +198,7 @@ function AuthField({
   );
 }
 
-function CountrySelect({
-  value,
-  onChange,
-}: {
-  value: PhoneCountry;
-  onChange: (country: PhoneCountry) => void;
-}) {
+function CountrySelect({ value, onChange }: { value: PhoneCountry; onChange: (country: PhoneCountry) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -262,9 +253,7 @@ function CountrySelect({
                 setOpen(false);
               }}
               className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-left cursor-pointer transition-colors ${
-                c.code === value.code
-                  ? "bg-white/15 text-white"
-                  : "text-white/80 hover:bg-white/10 hover:text-white"
+                c.code === value.code ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"
               }`}
             >
               <img src={c.flag} alt="" className="w-6 h-4 rounded-[2px] object-cover" draggable={false} />
@@ -308,15 +297,11 @@ function PhoneInput({
           className="phone-input w-full -ml-4 pl-[124px] pr-3 sm:pr-4 py-3 sm:py-3.5 text-[var(--theme-text-muted)] placeholder:text-[var(--theme-text-muted)] placeholder:font-normal placeholder:text-[14px] sm:placeholder:text-[13.5px] text-[13.5px] sm:text-[13.5px] font-sans font-normal select-text"
         />
       </div>
-
     </div>
   );
 }
 
-function PrimaryButton({
-  children,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+function PrimaryButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       {...props}
@@ -327,10 +312,7 @@ function PrimaryButton({
   );
 }
 
-function GhostButton({
-  children,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+function GhostButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       {...props}
@@ -342,27 +324,15 @@ function GhostButton({
 }
 
 /** Section eyebrow + heading + optional lede. Shared by every landing band. */
-function SectionHead({
-  eyebrow,
-  title,
-  lede,
-}: {
-  eyebrow: string;
-  title: string;
-  lede?: string;
-}) {
+function SectionHead({ eyebrow, title, lede }: { eyebrow: string; title: string; lede?: string }) {
   return (
     <div className="max-w-2xl">
       <p className="text-[11px] font-sans font-black uppercase tracking-[0.16em] text-[var(--theme-primary)]">
         {eyebrow}
       </p>
-      <h2 className="mt-3 font-display font-black text-[30px] leading-[1.1] tracking-tight sm:text-[38px]">
-        {title}
-      </h2>
+      <h2 className="mt-3 font-display font-black text-[30px] leading-[1.1] tracking-tight sm:text-[38px]">{title}</h2>
       {lede ? (
-        <p className="mt-4 text-[15px] font-sans leading-relaxed text-[var(--theme-text-muted)] sm:text-base">
-          {lede}
-        </p>
+        <p className="mt-4 text-[15px] font-sans leading-relaxed text-[var(--theme-text-muted)] sm:text-base">{lede}</p>
       ) : null}
     </div>
   );
@@ -373,7 +343,7 @@ function Reveal({
   children,
   delay = 0,
   reduce,
-  className,
+  className
 }: {
   children: React.ReactNode;
   delay?: number;
@@ -419,9 +389,7 @@ function PnlBarChart({ reduce, days }: { reduce: boolean; days: number }) {
   return (
     <div className="h-full">
       <div className="flex items-baseline justify-between gap-4">
-        <span className="font-display font-black text-2xl tracking-tight sm:text-[28px]">
-          +23%
-        </span>
+        <span className="font-display font-black text-2xl tracking-tight sm:text-[28px]">+23%</span>
         <span className="text-[10px] font-sans font-bold uppercase tracking-[0.12em] text-[var(--theme-text-muted)]">
           Day {days}
         </span>
@@ -453,7 +421,7 @@ function PnlBarChart({ reduce, days }: { reduce: boolean; days: number }) {
                       : {
                           duration: 0.5,
                           delay: idx * 0.04,
-                          ease: [0.23, 1, 0.32, 1] as const,
+                          ease: [0.23, 1, 0.32, 1] as const
                         }
                   }
                   tabIndex={0}
@@ -487,14 +455,19 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   const [phone, setPhone] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountry>(PHONE_COUNTRIES[0]);
   const [username, setUsername] = useState("");
-  // Optional at registration. It is how an account is recovered, so it is worth
-  // asking for, but the phone number stays the login identifier.
+  // The account's login identifier. A phone number is only asked for on the
+  // deposit and withdraw screens, where the money actually moves.
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [agreedToTerms, setAgreedToTerms] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  // Registration is two steps: the form collects the credentials, then the
+  // identity screen collects the username and avatar before the account is
+  // created and signed in.
+  const [registerStage, setRegisterStage] = useState<"form" | "identity">("form");
+  const [avatarUrl, setAvatarUrl] = useState("");
 
   // Password reset lives on the screen that used to file a support ticket.
   //
@@ -545,7 +518,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   };
 
   const [localSiteConfig, setLocalSiteConfig] = useState<any>(null);
-  const [catalog, setCatalog] = useState<SubscriptionItem[]>([]);
   const [activeSection, setActiveSection] = useState<string>("markets");
 
   useEffect(() => {
@@ -557,30 +529,13 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       .catch(() => {});
   }, []);
 
-  // Public catalog — the landing page shows a real product, not a mock.
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/items")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data) => {
-        if (!alive || !Array.isArray(data)) return;
-        setCatalog(
-          (data as SubscriptionItem[]).filter((i) => !i.disabled && !i.outOfStock)
-        );
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const activeConfig = localSiteConfig || siteConfig;
 
   // Pre-login there is no account, so the country the visitor picked on the form
   // decides: Uganda shows UGX, everywhere else shows USD — the same rule the
   // dashboard applies once the account exists.
   const { formatCurrency } = useCurrency(null, Number(activeConfig?.usdtRate) || null, {
-    countryCode: phoneCountry.code,
+    countryCode: phoneCountry.code
   });
 
   // Scroll spy for the desktop nav. Picks the section whose top edge has most
@@ -588,9 +543,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   // reading position instead of flickering between neighbours.
   useEffect(() => {
     if (typeof window === "undefined" || typeof IntersectionObserver === "undefined") return;
-    const sections = NAV_ITEMS.map((n) => document.getElementById(n.id)).filter(
-      (el): el is HTMLElement => !!el
-    );
+    const sections = NAV_ITEMS.map((n) => document.getElementById(n.id)).filter((el): el is HTMLElement => !!el);
     if (!sections.length) return;
 
     // Above the first band (hero) nothing is active yet.
@@ -676,6 +629,10 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   const goTo = (next: AuthScreen) => {
     setPassword("");
     setShowPassword(false);
+    // Leaving the flow drops the half-finished identity step, so an avatar or
+    // username from one attempt never leaks into the next.
+    setRegisterStage("form");
+    setAvatarUrl("");
     // Leaving the reset flow drops any half-typed code or password, so a secret
     // never sits in memory while the user is somewhere else.
     resetClearSecrets();
@@ -694,13 +651,24 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       return;
     }
 
-    if (!phone || !password) {
-      toast.error("Please enter both phone and password.");
+    const typed = email.trim();
+    const looksLikeEmail = typed.includes("@");
+    const trimmedEmail = typed.toLowerCase();
+    const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
+    const phoneDigits = typed.replace(/[^0-9]/g, "");
+    const emailOk = EMAIL_PATTERN.test(trimmedEmail) && trimmedEmail.length <= 254;
+    const phoneOk = /^\d{9,10}$/.test(phoneDigits);
+    if (!typed || !password) {
+      toast.error("Please enter your email or phone number and password.");
       return;
     }
 
-    if (!PHONE_PATTERN.test(phone)) {
-      toast.error("Phone number must be 9 or 10 digits.");
+    if (mode === "register" ? !emailOk : !(emailOk || phoneOk)) {
+      toast.error(
+        mode === "register"
+          ? "Enter a valid email address."
+          : "Enter a valid email address or a 9 or 10 digit phone number."
+      );
       return;
     }
 
@@ -709,57 +677,88 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       return;
     }
 
+    if (mode === "register") {
+      // Credentials are valid; the identity screen collects the username and
+      // avatar next. The account is not created until that screen's Continue.
+      setRegisterStage("identity");
+      return;
+    }
+
     setIsLoading(true);
 
     try {
-      const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
-      // Single password field by design; the API contract still expects a
-      // matching confirmPassword, so echo it.
-      const payload =
-        mode === "register"
-          ? { phone, password, confirmPassword: password, inviteCode: inviteCode.trim().toUpperCase(), username: username.trim() || undefined, email: email.trim() || undefined, countryCode: phoneCountry.code, ...(telegramIdToken ? { id_token: telegramIdToken } : {}) }
-          : { phone, password };
-
-      const res = await fetch(endpoint, {
+      const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(looksLikeEmail ? { email: trimmedEmail, password } : { phone: phoneDigits, password })
       });
 
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Authentication failed. Try again.");
       }
-
-      if (mode === "register") {
-        const issuedBonus = Number(data.profile?.points || 0);
-        if (issuedBonus > 0) {
-          // Carry the server-confirmed bonus through the register -> login
-          // flow. The dashboard uses this one-shot handoff to distinguish a
-          // genuinely new account from a normal returning login.
-          sessionStorage.setItem(
-            `pending_welcome_bonus_${phone}`,
-            JSON.stringify({ amount: issuedBonus, issuedAt: Date.now() })
-          );
-        }
-        toast.success(
-          Number(activeConfig?.registrationBonus ?? activeConfig?.welcomeBonus ?? 0) > 0
-            ? "Registration successful! Log in to claim your registration bonus."
-            : "Registration successful! You can now log in.",
-          { duration: 6000 }
-        );
-        setTimeout(() => {
-          goTo("login");
-          setUsername("");
-        }, 1200);
-      } else {
-        onAuthSuccess(data.profile);
-      }
+      onAuthSuccess(data.profile);
     } catch (err: any) {
-      // An expired pending Telegram token can't be reused — drop the pill
-      // back to idle so the user reconnects. Other failures keep the pill so
-      // only the flagged field needs fixing.
-      if (mode === "register" && err.message === "Telegram verification expired. Tap the pill to reconnect.") {
+      toast.error(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Final step of registration: create the account with the chosen identity,
+  // then sign in with the same credentials so the user lands on the markets
+  // without typing anything again.
+  const completeRegistration = async () => {
+    if (isLoading) return;
+    const cleanUsername = username.trim();
+    if (cleanUsername.length < 3) {
+      toast.error("Pick a username with at least 3 characters.");
+      return;
+    }
+    const avatar = avatarUrl || diceBearAvatarUrl(DEFAULT_AVATAR_STYLE, cleanUsername || email.trim().toLowerCase());
+
+    setIsLoading(true);
+    try {
+      const registerRes = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          confirmPassword: password,
+          inviteCode: inviteCode.trim().toUpperCase(),
+          username: cleanUsername,
+          avatarUrl: avatar,
+          ...(telegramIdToken ? { id_token: telegramIdToken } : {})
+        })
+      });
+      const registered = await registerRes.json();
+      if (!registerRes.ok) {
+        throw new Error(registered.error || "Registration failed. Try again.");
+      }
+
+      const issuedBonus = Number(registered.profile?.points || 0);
+      if (issuedBonus > 0) {
+        // One-shot handoff so the dashboard can tell a new account from a
+        // returning login and show the welcome bonus once.
+        sessionStorage.setItem(
+          `pending_welcome_bonus_${registered.profile?.phone || email}`,
+          JSON.stringify({ amount: issuedBonus, issuedAt: Date.now() })
+        );
+      }
+
+      const loginRes = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password })
+      });
+      const loggedIn = await loginRes.json();
+      if (!loginRes.ok) {
+        throw new Error(loggedIn.error || "Account created, but sign-in failed. Please log in.");
+      }
+      onAuthSuccess(loggedIn.profile);
+    } catch (err: any) {
+      if (err.message === "Telegram verification expired. Tap the pill to reconnect.") {
         setTelegramIdToken(null);
       }
       toast.error(err.message);
@@ -857,7 +856,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       const res = await fetch("/api/auth/password-reset/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: mail }),
+        body: JSON.stringify({ email: mail })
       });
       // A non-2xx here is still treated as "check your inbox": the endpoint is
       // specified to answer 202 for every input, so anything else is a server
@@ -885,7 +884,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       const res = await fetch("/api/auth/password-reset/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: resetEmail.trim() }),
+        body: JSON.stringify({ email: resetEmail.trim() })
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -927,8 +926,8 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
         body: JSON.stringify({
           email: resetEmail.trim(),
           code: resetCode.trim(),
-          password: resetPassword,
-        }),
+          password: resetPassword
+        })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -963,19 +962,10 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   const slideImage = (i: number) => fixGitHubImageUrl(String(rawSlides[i] || "").trim());
   const closingImage = slideImage(MARKETS.length) || slideImage(0);
 
-  const featuredProduct: SubscriptionItem | undefined = catalog[0];
-
-  const amounts = catalog.map((c) => Number(c.amount)).filter((n) => Number.isFinite(n) && n > 0);
-  const durations = catalog.map((c) => Number(c.duration)).filter((n) => Number.isFinite(n) && n > 0);
-  const fromAmount = amounts.length
-    ? Math.min(...amounts)
-    : Number(activeConfig?.minimumDeposit) || 30000;
-  const maxDuration = durations.length ? Math.max(...durations) : 30;
-
-  const featuredImage = featuredProduct
-    ? fixGitHubImageUrl(String(featuredProduct.imageUrl || "").trim())
-    : "";
-  const featuredImageOk = /^(https?:\/\/|\/)/.test(featuredImage);
+  // No catalog exists any more: the deposit minimum is the only real number
+  // the landing page can quote, so the cycle copy uses it and a 30-day ceiling.
+  const fromAmount = Number(activeConfig?.minimumDeposit) || 30000;
+  const maxDuration = 30;
 
   /* ---------------- auth screens (login / register / support) ---------------- */
 
@@ -983,11 +973,17 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
     <div className="min-h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] font-[var(--theme-font-family)] transition-colors">
       <div className="w-full max-w-md mx-auto min-h-[100dvh] flex flex-col px-4 min-[380px]:px-5 sm:px-6 pt-5 sm:pt-6 pb-6 sm:pb-8">
         {/* Brand header */}
-          <div className="flex items-center gap-3">
-            <button
+        <div className="flex items-center gap-3">
+          <button
             type="button"
             aria-label="Back"
             onClick={() => {
+              // Inside the signup identity step, back returns to the form with
+              // every field still filled in.
+              if (screen === "register" && registerStage === "identity") {
+                setRegisterStage("form");
+                return;
+              }
               // Inside the reset flow, back steps through the flow rather than
               // dropping the user out of it - otherwise the code step becomes a
               // dead end with no way to correct the email address.
@@ -1002,8 +998,8 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
-          <BrandLogo siteConfig={activeConfig} className="w-9 h-9 flex items-center justify-center shrink-0" />
-          <span className="font-display font-black text-lg tracking-tight uppercase">{brandName}</span>
+          <BrandLogo siteConfig={activeConfig} className="w-7 h-7 flex items-center justify-center shrink-0" />
+          <span className="font-display font-black text-sm tracking-tight">{brandName}</span>
           <div className="flex-1" />
         </div>
 
@@ -1018,25 +1014,27 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               transition={{ duration: 0.25 }}
               className="flex-1 flex flex-col pt-7 sm:pt-10"
             >
-              <h1 className="font-display font-black text-[30px] min-[380px]:text-[34px] sm:text-[38px] leading-[1.08] tracking-tight">
+              <h1 className="text-center font-display font-black text-[30px] min-[380px]:text-[34px] sm:text-[38px] leading-[1.08] tracking-tight">
                 Welcome back.
               </h1>
-              <p className="mt-2 sm:mt-3 text-sm sm:text-[15px] font-sans text-[var(--theme-text-muted)] leading-relaxed">
+              <p className="mt-2 sm:mt-3 text-center text-sm sm:text-[15px] font-sans text-[var(--theme-text-muted)] leading-relaxed">
                 Sign in to continue.
               </p>
 
-              <form onSubmit={(e) => handleSubmit(e, "login")} className="mt-6 sm:mt-8 space-y-3 sm:space-y-3.5 flex-1 flex flex-col">
-                <PhoneInput
-                  country={phoneCountry}
-                  onCountryChange={setPhoneCountry}
+              <form
+                onSubmit={(e) => handleSubmit(e, "login")}
+                className="mt-6 sm:mt-8 space-y-3 sm:space-y-3.5 flex-1 flex flex-col"
+              >
+                <AuthField
+                  icon={<Mail className="w-5 h-5" />}
+                  type="text"
                   required
-                  autoComplete="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  aria-label="Phone Number"
-                  placeholder={phoneCountry.example}
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
+                  autoComplete="username"
+                  maxLength={254}
+                  aria-label="Email or phone number"
+                  placeholder="Email or phone"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                 />
                 <div className="relative">
                   <AuthField
@@ -1055,7 +1053,11 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                     onClick={() => setShowPassword(!showPassword)}
                     className="auth-eye absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 text-[var(--theme-text)] opacity-40 hover:opacity-100 transition-opacity cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-[18px] h-[18px] sm:w-5 sm:h-5" /> : <Eye className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}
+                    {showPassword ? (
+                      <EyeOff className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                    ) : (
+                      <Eye className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                    )}
                   </button>
                 </div>
 
@@ -1079,13 +1081,10 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                         Processing..
                       </>
                     ) : (
-                      <>
-                        Login
-                      </>
+                      <>Login</>
                     )}
                   </PrimaryButton>
                 </div>
-
               </form>
 
               <div className=" mt-5 sm:mt-6 pt-4 sm:pt-5 text-center text-[13px] sm:text-sm font-sans text-[var(--theme-text-muted)]">
@@ -1095,14 +1094,88 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                   onClick={() => goTo("register")}
                   className="font-bold text-[var(--theme-primary)] hover:underline cursor-pointer"
                 >
-                  Register
+                  Signup
                 </button>
               </div>
             </motion.div>
           )}
 
           {/* ============ REGISTER ============ */}
-          {screen === "register" && (
+          {screen === "register" && registerStage === "identity" && (
+            <motion.div
+              key="register-identity"
+              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, y: -12 }}
+              transition={{ duration: 0.25 }}
+              className="flex-1 flex flex-col pt-7 sm:pt-10"
+            >
+              <h1 className="text-center font-display font-black text-[30px] min-[380px]:text-[34px] sm:text-[38px] leading-[1.08] tracking-tight">
+                Make it yours⚡
+              </h1>
+
+              <div className="mt-7 flex flex-col items-center">
+                <AvatarDialog
+                  seed={email.trim().toLowerCase()}
+                  value={avatarUrl}
+                  onChange={setAvatarUrl}
+                  trigger={(open) => (
+                    <button
+                      type="button"
+                      onClick={open}
+                      className="relative h-28 w-28 rounded-full transition active:scale-95"
+                      aria-label="Choose an avatar"
+                    >
+                      <DiceBearAvatar
+                        style={avatarStyleOf(avatarUrl)}
+                        seed={email.trim().toLowerCase()}
+                        size={112}
+                        animation="always"
+                        className="h-28 w-28 rounded-full bg-[var(--theme-card-bg)]"
+                      />
+                      <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-[var(--theme-primary)] px-2.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-[var(--theme-on-primary)] shadow">
+                        Choose
+                      </span>
+                    </button>
+                  )}
+                />
+              </div>
+
+              <div className="mt-6">
+                <AuthField
+                  icon={<Hash className="w-5 h-5" />}
+                  type="text"
+                  autoComplete="nickname"
+                  maxLength={64}
+                  aria-label="Username"
+                  placeholder="Username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </div>
+
+              <div className="flex-1" />
+
+              <div className="pt-6">
+                <PrimaryButton
+                  type="button"
+                  onClick={() => void completeRegistration()}
+                  disabled={isLoading || username.trim().length < 3}
+                >
+                  {isLoading ? (
+                    <>
+                      <span className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                      Creating your account..
+                    </>
+                  ) : (
+                    "Done"
+                  )}
+                </PrimaryButton>
+              </div>
+            </motion.div>
+          )}
+
+          {screen === "register" && registerStage === "form" && (
             <motion.div
               key="register"
               initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12 }}
@@ -1111,10 +1184,9 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               transition={{ duration: 0.25 }}
               className="flex-1 flex flex-col pt-7 sm:pt-10"
             >
-              <h1 className="font-display font-black text-[30px] min-[380px]:text-[34px] sm:text-[38px] leading-[1.08] tracking-tight">
+              <h1 className="text-center font-display font-black text-[30px] min-[380px]:text-[34px] sm:text-[38px] leading-[1.08] tracking-tight">
                 Let's get started
               </h1>
-
 
               {regBonus > 0 && (
                 <div className="relative mt-4 overflow-hidden rounded-xl sm:rounded-2xl bg-[var(--theme-primary)]/10 px-3 py-2 tile-shimmer-5s">
@@ -1125,34 +1197,14 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                 </div>
               )}
 
-              <form onSubmit={(e) => handleSubmit(e, "register")} className="mt-6 sm:mt-8 space-y-3 sm:space-y-3.5 flex-1 flex flex-col">
-                <PhoneInput
-                  country={phoneCountry}
-                  onCountryChange={setPhoneCountry}
-                  required
-                  autoComplete="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  aria-label="Phone Number"
-                  placeholder={phoneCountry.example}
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
-                />
-
-                <AuthField
-                  icon={<User className="w-5 h-5" />}
-                  type="text"
-                  autoComplete="nickname"
-                  maxLength={64}
-                  aria-label="Username"
-                  placeholder="Username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                />
-
+              <form
+                onSubmit={(e) => handleSubmit(e, "register")}
+                className="mt-6 sm:mt-8 space-y-3 sm:space-y-3.5 flex-1 flex flex-col"
+              >
                 <AuthField
                   icon={<Mail className="w-5 h-5" />}
                   type="email"
+                  required
                   inputMode="email"
                   autoComplete="email"
                   maxLength={254}
@@ -1161,6 +1213,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
+
                 <div className="relative">
                   <AuthField
                     icon={<Lock className="w-5 h-5" />}
@@ -1178,7 +1231,11 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                     onClick={() => setShowPassword(!showPassword)}
                     className="auth-eye absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 text-[var(--theme-text)] opacity-40 hover:opacity-100 transition-opacity cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-[18px] h-[18px] sm:w-5 sm:h-5" /> : <Eye className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}
+                    {showPassword ? (
+                      <EyeOff className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                    ) : (
+                      <Eye className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                    )}
                   </button>
                 </div>
                 <div>
@@ -1228,8 +1285,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
 
                 <div className="flex-1" />
 
-
-
                 <div className="pt-2">
                   {/* Disabled until every required field is filled and the
                        Terms are accepted. */}
@@ -1237,9 +1292,8 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                     type="submit"
                     disabled={
                       isLoading ||
-                      phone.length < 9 ||
+                      !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim()) ||
                       password.length === 0 ||
-                      username.trim() === "" ||
                       !agreedToTerms
                     }
                   >
@@ -1249,7 +1303,10 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                         Processing..
                       </>
                     ) : (
-                      "Register"
+                      <>
+                        Continue
+                        <ArrowRight className="w-4 h-4" />
+                      </>
                     )}
                   </PrimaryButton>
                 </div>
@@ -1286,7 +1343,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                     updated.
                   </h1>
                   <p className="mt-2 sm:mt-3 text-sm sm:text-[15px] font-sans text-[var(--theme-text-muted)] leading-relaxed">
-                    Sign in with your phone number and your new password.
+                    Sign in with your email and your new password.
                   </p>
 
                   <div className="mt-8 rounded-2xl border border-[var(--theme-primary)]/30 bg-[var(--theme-primary)]/10 px-5 py-6 text-center">
@@ -1314,7 +1371,10 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                     <div className="flex-1" />
                     <button
                       type="button"
-                      onClick={() => { resetClearSecrets(); setResetStep("request"); }}
+                      onClick={() => {
+                        resetClearSecrets();
+                        setResetStep("request");
+                      }}
                       className="text-[13px] font-sans font-semibold text-[var(--theme-primary)] hover:underline cursor-pointer shrink-0"
                     >
                       Change
@@ -1352,7 +1412,11 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                         onClick={() => setResetShowPassword(!resetShowPassword)}
                         className="auth-eye absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 text-[var(--theme-text)] opacity-40 hover:opacity-100 transition-opacity cursor-pointer"
                       >
-                        {resetShowPassword ? <EyeOff className="w-[18px] h-[18px] sm:w-5 sm:h-5" /> : <Eye className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}
+                        {resetShowPassword ? (
+                          <EyeOff className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                        ) : (
+                          <Eye className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                        )}
                       </button>
                     </div>
 
@@ -1444,8 +1508,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                     </PrimaryButton>
                   </form>
 
-
-
                   {/* Secondary: external channels. A user who has lost access to
                       their email has no automated path back, so a human has to
                       verify them. Each card renders only when its link is
@@ -1463,7 +1525,13 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                             rel="noopener noreferrer"
                             className="w-full py-4 px-5 flex items-center gap-3 rounded-2xl bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] transition-all active:scale-[0.98]"
                           >
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="w-6 h-6 shrink-0" style={{ fill: "#25D366" }} aria-hidden="true">
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              viewBox="0 0 24 24"
+                              className="w-6 h-6 shrink-0"
+                              style={{ fill: "#25D366" }}
+                              aria-hidden="true"
+                            >
                               <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
                             </svg>
                             <div className="text-left font-sans flex-1">
@@ -1479,12 +1547,19 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                             rel="noopener noreferrer"
                             className="w-full py-4 px-5 flex items-center gap-3 rounded-2xl bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] transition-all active:scale-[0.98]"
                           >
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="w-6 h-6 shrink-0 fill-sky-500" aria-hidden="true">
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              viewBox="0 0 24 24"
+                              className="w-6 h-6 shrink-0 fill-sky-500"
+                              aria-hidden="true"
+                            >
                               <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.295-.6.295-.002 0-.003 0-.005 0l.213-3.054 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.64-.203-.658-.64.135-.954l11.566-4.458c.538-.196 1.006.128.832.94z" />
                             </svg>
                             <div className="text-left font-sans flex-1">
                               <div className="font-bold text-[15px]">Telegram Channel</div>
-                              <div className="text-[13px] text-[var(--theme-text-muted)]">Official community announcements</div>
+                              <div className="text-[13px] text-[var(--theme-text-muted)]">
+                                Official community announcements
+                              </div>
                             </div>
                           </a>
                         ) : null}
@@ -1499,7 +1574,11 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                 Remembered it?{" "}
                 <button
                   type="button"
-                  onClick={() => { resetClearSecrets(); setResetStep("request"); goTo("login"); }}
+                  onClick={() => {
+                    resetClearSecrets();
+                    setResetStep("request");
+                    goTo("login");
+                  }}
                   className="font-bold text-[var(--theme-primary)] hover:underline cursor-pointer"
                 >
                   Login
@@ -1512,17 +1591,26 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
         {/* Unlink confirm: discards the pending (never persisted) Telegram
             token and drops the pill back to idle. */}
         {telegramUnlinkOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-6" role="dialog" aria-modal="true" aria-label="Unlink Telegram account">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center px-6"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Unlink Telegram account"
+          >
             <div className="absolute inset-0 bg-black/60" onClick={() => setTelegramUnlinkOpen(false)} />
             <div className="relative w-full max-w-xs rounded-2xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-5 text-center">
               <h3 className="font-display font-black text-lg tracking-tight">Unlink Telegram account?</h3>
               <p className="mt-2 text-[14px] font-sans text-[var(--theme-text-muted)] leading-relaxed">
-                You can still register and log in with your phone and password.
+                You can still register and log in with your email and password.
               </p>
               <div className="mt-4 space-y-2">
                 <button
                   type="button"
-                  onClick={() => { setTelegramIdToken(null); setTelegramUnlinkOpen(false); toast.success("Telegram unlinked."); }}
+                  onClick={() => {
+                    setTelegramIdToken(null);
+                    setTelegramUnlinkOpen(false);
+                    toast.success("Telegram unlinked.");
+                  }}
                   className="w-full py-3 px-6 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 font-sans font-bold text-[14px] transition-all active:scale-[0.98] cursor-pointer"
                 >
                   Unlink
@@ -1553,8 +1641,8 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
         initial: "hidden",
         variants: {
           hidden: {},
-          show: { transition: { staggerChildren: 0.06 } },
-        },
+          show: { transition: { staggerChildren: 0.06 } }
+        }
       };
 
   const rise = (delay: number) =>
@@ -1563,7 +1651,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       : {
           initial: { opacity: 0, y: 14 },
           animate: { opacity: 1, y: 0 },
-          transition: { duration: 0.45, ease: [0.23, 1, 0.32, 1] as const, delay },
+          transition: { duration: 0.45, ease: [0.23, 1, 0.32, 1] as const, delay }
         };
 
   return (
@@ -1572,9 +1660,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       <header className="sticky top-0 z-50 border-b border-[var(--theme-card-border)]/60 bg-[var(--theme-bg)]/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
         <div className="relative max-w-7xl mx-auto px-5 sm:px-8 h-16 md:h-[72px] flex items-center gap-3">
           <BrandLogo siteConfig={activeConfig} className="w-9 h-9 flex items-center justify-center shrink-0" />
-          <span className="hidden sm:inline font-black text-base md:text-md  uppercase">
-            {brandName}
-          </span>
+          <span className="font-black text-base md:text-md">{brandName}</span>
 
           <div className="flex-1 hidden md:block" />
 
@@ -1597,11 +1683,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                       layoutId="nav-active-pill"
                       aria-hidden="true"
                       className="absolute inset-0 rounded-full bg-[var(--theme-primary)]/12"
-                      transition={
-                        reduce
-                          ? { duration: 0 }
-                          : { type: "spring", stiffness: 380, damping: 32 }
-                      }
+                      transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 32 }}
                     />
                   )}
                   <span className="relative z-10">{item.label}</span>
@@ -1627,7 +1709,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               disabled={isLoading}
               className="pressable px-4 py-2.5 rounded-full bg-[var(--theme-primary)] text-[var(--theme-on-primary)] text-[12px] font-sans font-black uppercase tracking-wider cursor-pointer disabled:opacity-60"
             >
-              Register
+              Signup
             </button>
           </div>
         </div>
@@ -1643,13 +1725,14 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
             <div className="min-w-0 order-2 lg:order-1">
               <motion.div {...rise(0.06)} className="max-w-3xl">
                 <h1 className="font-display font-black text-[30px] leading-[1.06] tracking-tight text-balance sm:text-[50px] sm:leading-[1.02] lg:text-[54px] xl:text-[62px]">
-                  Find trading bots,
+                  Pick a side.
                   <br />
-                  <span className="text-[var(--theme-primary)]">Earn more</span>
+                  <span className="text-[var(--theme-primary)]">Watch the crowd.</span>
                 </h1>
 
                 <p className="mt-3.5 max-w-xl text-[15px] font-sans leading-relaxed text-pretty text-[var(--theme-text-muted)] sm:mt-6 sm:text-lg">
-                  Explore automated trading bots that find you fixed trading opportunities in volatile markets. Rent them in one tap to start earning immediately.
+                  A Yes/No market on the stories that matter. Vote for free, or stake on the outcome and let the pool
+                  price it live.
                 </p>
               </motion.div>
             </div>
@@ -1664,7 +1747,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
                 : {
                     initial: { opacity: 0, y: 18 },
                     animate: { opacity: 1, y: 0 },
-                    transition: { duration: 0.55, ease: [0.23, 1, 0.32, 1] as const, delay: 0.2 },
+                    transition: { duration: 0.55, ease: [0.23, 1, 0.32, 1] as const, delay: 0.2 }
                   })}
               className="relative min-w-0 order-1 lg:order-2 -mx-5 sm:mx-0 sm:self-auto"
             >
@@ -1679,43 +1762,15 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               ) : null}
             </motion.div>
           </motion.div>
-
-          {/* Live tape. Not pinned to the foot of the hero any more — it sits
-              after it as the closing band of the first screen, so the hero reads as
-              one section instead of a squeezed one with a bar clamped to its hem. */}
-          <motion.div
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={
-              reduce
-                ? { duration: 0.3, delay: 0.3 }
-                : { duration: 0.45, ease: [0.23, 1, 0.32, 1] as const, delay: 0.32 }
-            }
-            className="relative w-full border-y border-[var(--theme-card-border)]/60 bg-[var(--theme-card-bg)]"
-          >
-            <div className="max-w-7xl mx-auto px-5 sm:px-8">
-              <TradingViewWidget
-                kind="ticker-tape"
-                height={46}
-                attrs={{
-                  symbols: TICKER_SYMBOLS,
-                  isTransparent: true,
-                  displayMode: "adaptive",
-                  showSymbolLogo: true,
-                }}
-                fallback={<div className="h-[46px] animate-pulse rounded-lg bg-[var(--theme-card-bg)]" />}
-              />
-            </div>
-          </motion.div>
         </section>
 
         {/* ---------------- markets + getting started ---------------- */}
         <section id="markets" className="scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
           <Reveal reduce={reduce}>
             <SectionHead
-              eyebrow="Market coverage"
-              title="The markets are full of opportunities."
-              lede="Whether you follow forex,crpto,CFDs, Pick a market, see it's available trading robots and start whichever trading duration fits your needs."
+              eyebrow="Categories"
+              title="Every question has two sides."
+              lede="Politics, sports, economy, culture. Each poll is one question with Yes and No, priced by the people who take it seriously."
             />
           </Reveal>
 
@@ -1761,7 +1816,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               <SectionHead
                 eyebrow="Getting started"
                 title="Get started in three simple steps."
-                lede="No paperwork and no waiting room. Account, balance, cycle."
+                lede="No paperwork and no waiting room. Account, balance, side."
               />
             </Reveal>
 
@@ -1791,140 +1846,23 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
           </div>
         </section>
 
-        {/* ---------------- featured strategy ---------------- */}
-        <section id="bots" className="scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
-          <Reveal reduce={reduce}>
-            <SectionHead
-              eyebrow="Meet your trading bots"
-              title="Find markets, activate bots."
-              lede="Every market has a set of trading bots you activate with fixed returns for a set period of time. Choose as many as you like to get started"
-            />
-          </Reveal>
-
-          <Reveal delay={0.06} reduce={reduce} className="mt-12">
-            {featuredProduct ? (
-              <article className="lift-card overflow-hidden rounded-3xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]">
-                <div className="flex flex-col sm:flex-row">
-                  {/* Robot panel. Its own space, no chart competing with it. */}
-                  <div className="relative aspect-[16/10] overflow-hidden bg-[var(--theme-bg)]/50 sm:aspect-auto sm:min-h-[300px] sm:w-[38%]">
-                    {featuredImageOk ? (
-                      <FloatingProduct
-                        src={featuredImage}
-                        alt={featuredProduct.name}
-                        still={reduce}
-                        width={480}
-                        className="absolute inset-0 h-full w-full px-8 py-8 [--float-drift:26px]"
-                        imgClassName="drop-shadow-[0_18px_34px_rgba(0,0,0,0.28)]"
-                      />
-                    ) : (
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <Bot className="w-14 h-14 text-[var(--theme-primary)] opacity-50" />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Info panel with the chart as a dimmed backdrop. The art
-                      is context, not content: it sits at low opacity behind
-                      the text so the numbers stay readable, and the fade
-                      stops it competing with the copy at either edge. */}
-                  <div className="relative flex-1 overflow-hidden p-6 sm:p-9">
-                    <img
-                      src={botChartArt}
-                      alt=""
-                      aria-hidden="true"
-                      loading="lazy"
-                      decoding="async"
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.16] mix-blend-luminosity"
-                    />
-                    {/* Fade the backdrop out toward the text side so contrast
-                        is even rather than blotchy. */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[var(--theme-card-bg)] via-[var(--theme-card-bg)]/90 to-[var(--theme-card-bg)]/45"
-                    />
-
-                    <div className="relative">
-                      <span className="inline-flex rounded-full border border-[var(--theme-card-border)] px-2.5 py-1 text-[10px] font-sans font-black uppercase tracking-[0.12em] text-[var(--theme-text-muted)]">
-                        Available now
-                      </span>
-
-                      <h3 className="mt-3 font-display font-black text-[22px] leading-[1.15] tracking-tight sm:text-[26px]">
-                        {featuredProduct.name}
-                      </h3>
-
-                      <dl className="mt-6 grid grid-cols-2 gap-x-5 gap-y-5 sm:max-w-sm">
-                        <div>
-                          <dt className="text-[10px] font-sans font-black uppercase tracking-[0.14em] text-[var(--theme-text-muted)]">
-                            Price
-                          </dt>
-                          <dd className="mt-1 font-display font-black text-[17px] leading-none tracking-tight tabular-nums">
-                            {formatCurrency(Number(featuredProduct.amount))}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] font-sans font-black uppercase tracking-[0.14em] text-[var(--theme-text-muted)]">
-                            Cycle
-                          </dt>
-                          <dd className="mt-1 flex items-center gap-1.5 font-display font-black text-[17px] leading-none tracking-tight tabular-nums">
-                            <CalendarDays className="h-4 w-4 shrink-0 text-[var(--theme-primary)]" />
-                            {featuredProduct.duration} days
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] font-sans font-black uppercase tracking-[0.14em] text-[var(--theme-text-muted)]">
-                            Status
-                          </dt>
-                          <dd className="mt-1 flex items-center gap-1.5 font-display font-black text-[17px] leading-none tracking-tight">
-                            <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--theme-primary)]" />
-                            Available
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <button
-                        type="button"
-                        onClick={() => goTo("register")}
-                        disabled={isLoading}
-                        className="pressable group/bot mt-7 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--theme-primary)] px-6 py-3 font-sans text-[14px] font-bold text-[var(--theme-on-primary)] shadow-[0_4px_0_0_var(--theme-primary-shadow)] cursor-pointer disabled:opacity-60 sm:w-auto"
-                      >
-                        Activate bot
-                        <ArrowUpRight className="h-4 w-4 transition-transform duration-200 group-hover/bot:-translate-y-0.5 group-hover/bot:translate-x-0.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            ) : (
-              <div className="rounded-3xl border border-dashed border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/50 px-6 py-16 text-center">
-                <Bot className="w-10 h-10 mx-auto text-[var(--theme-primary)] opacity-60" />
-                <p className="mt-4 font-display font-black text-lg tracking-tight">
-                  Strategies are being restocked.
-                </p>
-                <p className="mt-2 text-[14px] font-sans text-[var(--theme-text-muted)]">
-                  Create an account and the live catalog is waiting inside.
-                </p>
-              </div>
-            )}
-          </Reveal>
-        </section>
-
         {/* ---------------- cycles ---------------- */}
         <section id="cycles" className="scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
           <div className="grid gap-12 lg:grid-cols-2 lg:gap-16 lg:items-center">
             <Reveal reduce={reduce}>
               <div>
                 <SectionHead
-                  eyebrow="Cycles"
-                  title="Set your own pace"
-                  lede="Short cycles turn over faster. Long cycles sit quietly and compound. Neither is smarter — one just fits your week better."
+                  eyebrow="How it works"
+                  title="The pool sets the price"
+                  lede="Your stake joins one side of the pool. The dial shows each side's share, and the multiplier is what the pool would pay if it closed now. No admin sets the odds."
                 />
 
                 <div className="mt-8 flex flex-wrap gap-2.5">
                   <span className="rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-4 py-2 text-[12px] font-sans font-bold text-[var(--theme-text)]">
-                    From {formatCurrency(fromAmount)}
+                    Min deposit {formatCurrency(fromAmount)}
                   </span>
                   <span className="rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-4 py-2 text-[12px] font-sans font-bold text-[var(--theme-text)]">
-                    Up to {maxDuration} days
+                    Yes / No outcomes
                   </span>
                 </div>
               </div>
@@ -1936,93 +1874,13 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
           </div>
         </section>
 
-        {/* ---------------- live market data ---------------- */}
-        <section id="markets-live" className="scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
-          <Reveal reduce={reduce}>
-            <SectionHead
-              eyebrow="Live market data"
-              title="The tape never stops."
-              lede="Stay updated with the markets and strategies you follow"
-            />
-          </Reveal>
-
-          <div className="mt-12 grid gap-4 lg:grid-cols-5">
-            <Reveal reduce={reduce} className="min-w-0 lg:col-span-3">
-              <div className="lift-card h-full overflow-hidden rounded-3xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]">
-                <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-6">
-                  <h3 className="font-display font-black text-sm sm:text-base tracking-tight">Market news</h3>
-                  <span className="shrink-0 rounded-full bg-[var(--theme-primary)]/12 px-2.5 py-1 text-[10px] font-sans font-black uppercase tracking-[0.12em] text-[var(--theme-primary)]">
-                    Live
-                  </span>
-                </div>
-                <div className="px-1.5 sm:px-3 pb-2 sm:pb-3 pt-2">
-                  <TradingViewWidget
-                    kind="news-feed"
-                    height={440}
-                    heightMobile={340}
-                    attrs={{ isTransparent: true, displayMode: "regular", feedMode: "all_symbols" }}
-                    fallback={
-                      <div className="space-y-2 px-2 py-2" aria-hidden="true">
-                        {[0, 1, 2, 3].map((i) => (
-                          <div
-                            key={i}
-                            className="h-16 animate-pulse rounded-xl bg-[var(--theme-card-bg)]"
-                          />
-                        ))}
-                      </div>
-                    }
-                  />
-                </div>
-              </div>
-            </Reveal>
-
-            <Reveal delay={0.08} reduce={reduce} className="min-w-0 lg:col-span-2">
-              <div className="lift-card h-full overflow-hidden rounded-3xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]">
-                <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-6">
-                  <h3 className="font-display font-black text-sm sm:text-base tracking-tight">
-                    Technicals · AAPL
-                  </h3>
-                  <span className="shrink-0 rounded-full bg-[var(--theme-primary)]/12 px-2.5 py-1 text-[10px] font-sans font-black uppercase tracking-[0.12em] text-[var(--theme-primary)]">
-                    Live
-                  </span>
-                </div>
-                <div className="px-1.5 sm:px-3 pb-2 sm:pb-3 pt-2">
-                  <TradingViewWidget
-                    kind="technical-analysis"
-                    height={440}
-                    heightMobile={340}
-                    attrs={{
-                      symbol: "NASDAQ:AAPL",
-                      interval: "1D",
-                      width: "100%",
-                      isTransparent: true,
-                      showIntervalTabs: false,
-                      displayMode: "multiple",
-                    }}
-                    fallback={
-                      <div className="space-y-2 px-2 py-2" aria-hidden="true">
-                        {[0, 1, 2, 3].map((i) => (
-                          <div
-                            key={i}
-                            className="h-16 animate-pulse rounded-xl bg-[var(--theme-card-bg)]"
-                          />
-                        ))}
-                      </div>
-                    }
-                  />
-                </div>
-              </div>
-            </Reveal>
-          </div>
-        </section>
-
         {/* ---------------- visibility ---------------- */}
         <section id="visibility" className="max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
           <Reveal reduce={reduce}>
             <SectionHead
-              eyebrow="Built around visibility"
-              title="Nothing about a cycle is a surprise."
-              lede="Before you commit, after you commit, and right up to the close — the same numbers stay on screen."
+              eyebrow="Built around trust"
+              title="Nothing about a poll is a surprise."
+              lede="Before you stake, after you stake, and right up to settlement — the same numbers stay on screen."
             />
           </Reveal>
 
@@ -2066,11 +1924,10 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
 
               <div className="relative max-w-xl">
                 <h2 className="font-display font-black text-[30px] leading-[1.06] tracking-tight sm:text-[44px]">
-                  Your next trading move starts here.
+                  Your first call is one tap away.
                 </h2>
                 <p className="mt-4 text-[15px] font-sans leading-relaxed text-[var(--theme-text-muted)] sm:text-base">
-                  Create an account, fund the balance, and put a strategy to work. The catalog is
-                  already loaded.
+                  Create an account, fund the balance, and pick a side. Free polls need nothing but an opinion.
                 </p>
 
                 <div className="mt-8 flex flex-col sm:flex-row gap-3">
@@ -2141,8 +1998,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
             })}
           </div>
         </section>
-
-
       </main>
 
       {/* ---------------- footer ---------------- */}
@@ -2151,7 +2006,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
           <div className="flex flex-col gap-8 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
               <BrandLogo siteConfig={activeConfig} className="w-8 h-8 flex items-center justify-center shrink-0" />
-              <span className="font-display font-black text-sm tracking-tight uppercase">{brandName}</span>
+              <span className="font-display font-black text-sm tracking-tight">{brandName}</span>
             </div>
 
             <nav className="flex flex-wrap items-center gap-x-6 gap-y-2">

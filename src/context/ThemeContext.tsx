@@ -8,7 +8,7 @@ import {
   migrateCardStyle,
   migrateButtonStyle,
   migrateBorderRadius,
-  migrateFontFamily,
+  migrateFontFamily
 } from "../utils/themeTokens";
 
 export interface ThemePresetDetails {
@@ -38,6 +38,21 @@ export interface ThemePresetOption {
   radius: BorderRadiusStyle;
 }
 
+/** The user's own light/dark choice, independent of the admin's global preset. */
+export type ThemePreference = "light" | "dark" | "system";
+
+const THEME_PREFERENCE_KEY = "app_theme_preference";
+
+function readThemePreference(): ThemePreference {
+  try {
+    const stored = localStorage.getItem(THEME_PREFERENCE_KEY);
+    if (stored === "light" || stored === "dark" || stored === "system") return stored;
+  } catch {
+    // Private mode: the system default still applies.
+  }
+  return "system";
+}
+
 function darkenColor(hex: string, percent: number = 20): string {
   if (!hex || !hex.startsWith("#")) return hex || "#92400e";
   let num = parseInt(hex.replace("#", ""), 16);
@@ -54,6 +69,9 @@ interface ThemeContextType {
   siteConfig: SiteConfig | null;
   themePreset: ThemePreset;
   themeMode: ThemeMode;
+  /** What the user picked: system follows their OS, light/dark force one. */
+  themePreference: ThemePreference;
+  setThemePreference: (next: ThemePreference) => void;
   cardStyle: CardStyle;
   buttonStyle: ButtonStyle;
   borderRadius: BorderRadiusStyle;
@@ -82,7 +100,7 @@ export const ThemeProvider: React.FC<{
 
   useEffect(() => {
     if (!initialConfig) return;
-    setConfig(prev => {
+    setConfig((prev) => {
       if (!prev) return initialConfig;
       const prevAny = prev as any;
       const nextAny = initialConfig as any;
@@ -97,8 +115,33 @@ export const ThemeProvider: React.FC<{
     });
   }, [initialConfig]);
 
-  const themePreset = migratePreset(config?.themePreset as string);
-  const themeMode = (config?.themeMode || "light") as ThemeMode;
+  // The admin's preset is the global default, but the user can force light or
+  // dark (or follow their OS) from their profile. The preference wins; the
+  // preset still supplies the palette for whichever mode is active.
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(readThemePreference);
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+  const setThemePreference = (next: ThemePreference) => {
+    setThemePreferenceState(next);
+    try {
+      localStorage.setItem(THEME_PREFERENCE_KEY, next);
+    } catch {
+      // Storage is optional; the in-memory choice still applies this session.
+    }
+  };
+  const isDark = themePreference === "system" ? systemDark : themePreference === "dark";
+  const themePreset: ThemePreset = isDark ? "hut12-dark" : "hut12-light";
+  const themeMode: ThemeMode = isDark ? "dark" : "light";
   const cardStyle = migrateCardStyle(config?.cardStyle as string);
   const buttonStyle = migrateButtonStyle(config?.buttonStyle as string);
   const borderRadius: BorderRadiusStyle = "rounded-2xl";
@@ -110,7 +153,9 @@ export const ThemeProvider: React.FC<{
   const secondaryColor = config?.secondaryColor || preset.secondary;
   const bgColor = config?.bgColor || preset.bg;
   const cardBgColor = config?.cardBgColor || preset.cardBg;
-  const rawAuthBg = config?.authBgImage || "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1600&q=80";
+  const rawAuthBg =
+    config?.authBgImage ||
+    "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1600&q=80";
   const authBgImage = fixGitHubImageUrl(rawAuthBg);
   const dashboardBgImage = fixGitHubImageUrl(config?.dashboardBgImage || "");
   const fontFamily = migrateFontFamily(config?.fontFamily);
@@ -118,7 +163,7 @@ export const ThemeProvider: React.FC<{
   const textColor = config?.textColor || "";
 
   useLayoutEffect(() => {
-    const activePreset = HUT12_PRESETS[themePreset] || HUT12_PRESETS["hut12-light"];
+    const activePreset = isDark ? HUT12_PRESETS["hut12-dark"] : HUT12_PRESETS["hut12-light"];
 
     const activePrimary = activePreset.primary;
     const activePrimaryShadow = activePreset.primaryShadow;
@@ -128,8 +173,6 @@ export const ThemeProvider: React.FC<{
     const activeSecondaryShadow = activePreset.secondaryShadow;
     const activeBg = activePreset.bg;
     const activeCardBgBase = activePreset.cardBg;
-
-    const isDark = themeMode === "dark" || (themeMode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches) || !!activePreset.isDark;
 
     let activeCardBg = activeCardBgBase;
     let activeCardBorder = activePreset.cardBorder;
@@ -141,7 +184,7 @@ export const ThemeProvider: React.FC<{
       activeCardBorder = isDark ? "rgba(255,255,255,0.10)" : "rgba(15, 23, 42, 0.12)";
       activeCardShadow = isDark ? "0 8px 32px 0 rgba(0, 0, 0, 0.35)" : "0 4px 20px rgba(0, 0, 0, 0.08)";
     } else {
-      activeCardBg = isDark ? "#1a1a1a" : "#ffffff";
+      activeCardBg = isDark ? "#0F172A" : "#ffffff";
       activeCardBorder = isDark ? "#334155" : "#e7e5e4";
       activeCardShadow = isDark ? "0 4px 12px rgba(0, 0, 0, 0.3)" : "0 2px 8px rgba(0, 0, 0, 0.06)";
       if (!isDark) {
@@ -186,25 +229,46 @@ export const ThemeProvider: React.FC<{
     const fontScaleMap = { sm: "15px", md: "17px", lg: "19px", xl: "21px" };
     root.style.setProperty("--theme-font-base", fontScaleMap[fontSizeScale as keyof typeof fontScaleMap] || "16px");
 
-    if (textColor) {
-      root.style.setProperty("--theme-text", textColor);
-    } else if (activePreset.textColor) {
-      root.style.setProperty("--theme-text", activePreset.textColor);
+    // The two hut12 presets own their text color. A stored textColor from an
+    // older/custom theme must not be allowed to paint light text onto a light
+    // canvas (or the reverse) — that is the broken light mode.
+    const resolvedTextColor =
+      themePreset === "hut12-light" || themePreset === "hut12-dark"
+        ? activePreset.textColor || ""
+        : textColor || activePreset.textColor || "";
+    if (resolvedTextColor) {
+      root.style.setProperty("--theme-text", resolvedTextColor);
     } else {
       root.style.removeProperty("--theme-text");
     }
 
     if (isDark) {
       root.classList.add("dark");
-      root.style.setProperty("--theme-text-muted", "#A3B18A");
-      root.style.setProperty("--theme-on-primary", "#1A2E05");
+      root.style.setProperty("--theme-text-muted", "#94A6BE");
+      root.style.setProperty("--theme-on-primary", "#FFFFFF");
     } else {
       root.classList.remove("dark");
-      root.style.setProperty("--theme-text-muted", "#5B6B4C");
+      root.style.setProperty("--theme-text-muted", "#475A72");
       root.style.setProperty("--theme-on-primary", "#FFFFFF");
     }
     void darkenColor;
-  }, [themePreset, themeMode, cardStyle, buttonStyle, borderRadius, primaryColor, accentColor, secondaryColor, bgColor, cardBgColor, fontFamily, fontSizeScale, textColor]);
+  }, [
+    themePreset,
+    themeMode,
+    themePreference,
+    systemDark,
+    cardStyle,
+    buttonStyle,
+    borderRadius,
+    primaryColor,
+    accentColor,
+    secondaryColor,
+    bgColor,
+    cardBgColor,
+    fontFamily,
+    fontSizeScale,
+    textColor
+  ]);
 
   const updateLocalThemeConfig = (newFields: Partial<SiteConfig>) => {
     setConfig((prev) => ({ ...(prev || {}), ...newFields }));
@@ -216,6 +280,8 @@ export const ThemeProvider: React.FC<{
         siteConfig: config,
         themePreset,
         themeMode,
+        themePreference,
+        setThemePreference,
         cardStyle,
         buttonStyle,
         borderRadius,

@@ -8,15 +8,15 @@
  *
  * One module owns every balance mutation a poll can cause:
  *
- *   - a stake (`stakeOnPoll`) debits `users.rechargeBalance` and adds to the
+ *   - a stake (`stakeOnPoll`) debits `users.points` and adds to the
  *     chosen outcome's pool, inside one transaction with row locks,
  *   - a settlement (`settlePoll`) divides the whole pool minus rake across the
  *     winning positions, floored to the shilling,
- *   - a void (`voidPoll`) returns every open stake to `rechargeBalance`.
+ *   - a void (`voidPoll`) returns every open stake to `points`.
  *
  * Rules that are easy to break and therefore live here, not in a route:
  *
- *   1. A stake is a conditional debit (`rechargeBalance >= amount`), never a
+ *   1. A stake is a conditional debit (`points >= amount`), never a
  *      read-then-write. Two concurrent stakes from one balance debit once.
  *   2. `clientRequestId` is UNIQUE per account, so a retried submit returns
  *      the first position instead of debiting twice.
@@ -92,7 +92,9 @@ function affectedRows(result: any): number {
 }
 
 function normalizeOutcomeKey(value: unknown): PollOutcomeKey {
-  const key = String(value || "").trim().toLowerCase();
+  const key = String(value || "")
+    .trim()
+    .toLowerCase();
   if (key === "yes" || key === "no") return key;
   throw new PollError("Choose Yes or No.", 400);
 }
@@ -259,6 +261,87 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+// ---------------------------------------------------------------------------
+// Settlement math (pure)
+// ---------------------------------------------------------------------------
+
+export interface SettlementComputation {
+  totalPool: number;
+  rake: number;
+  /** Sub-shilling remainder from flooring each payout; it joins the rake. */
+  dust: number;
+  rakeTotal: number;
+  netPool: number;
+  winningPool: number;
+  paidTotal: number;
+  /** positionId -> payout. Losers are absent, never zero entries. */
+  winnerPayouts: Map<string, number>;
+}
+
+/**
+ * Divide a parimutuel pool. Kept pure and exported so the invariant test can
+ * drive it with random stake sequences: every shilling is either paid to a
+ * winner or kept as rake, never both and never neither.
+ *
+ * `alreadySettled` models a replay: the caller's row lock has already seen a
+ * settled poll, so nothing is priced and nobody is paid twice.
+ */
+export function computeSettlement(input: {
+  outcomePools: Partial<Record<PollOutcomeKey, number>>;
+  positions: Array<{ id: string; outcomeKey: string; stake: number }>;
+  outcomeKey: PollOutcomeKey;
+  rakeBps: number;
+  alreadySettled?: boolean;
+}): SettlementComputation {
+  const totalPool = POLL_OUTCOME_KEYS.reduce(
+    (sum, key) => sum + Math.max(0, Math.floor(Number(input.outcomePools[key] || 0))),
+    0
+  );
+
+  if (input.alreadySettled) {
+    return {
+      totalPool,
+      rake: 0,
+      dust: 0,
+      rakeTotal: 0,
+      netPool: totalPool,
+      winningPool: 0,
+      paidTotal: 0,
+      winnerPayouts: new Map()
+    };
+  }
+
+  const rake = Math.floor((totalPool * clampRakeBps(input.rakeBps)) / 10_000);
+  const netPool = Math.max(0, totalPool - rake);
+  const winningPool = Math.max(0, Math.floor(Number(input.outcomePools[input.outcomeKey] || 0)));
+
+  const winnerPayouts = new Map<string, number>();
+  let paidTotal = 0;
+  if (winningPool > 0) {
+    for (const position of input.positions) {
+      if (String(position.outcomeKey) !== input.outcomeKey) continue;
+      const stake = Math.max(0, Math.floor(Number(position.stake) || 0));
+      const payout = Math.floor((stake * netPool) / winningPool);
+      winnerPayouts.set(position.id, payout);
+      paidTotal += payout;
+    }
+  }
+
+  // Flooring leaves sub-shilling dust per winner. It joins the rake instead of
+  // being invented, so paid + rake always equals the pool to the shilling.
+  const dust = Math.max(0, netPool - paidTotal);
+  return {
+    totalPool,
+    rake,
+    dust,
+    rakeTotal: rake + dust,
+    netPool,
+    winningPool,
+    paidTotal,
+    winnerPayouts
+  };
+}
+
 function outcomeViews(poll: PollRow, outcomes: OutcomeRow[]): { views: PollOutcomeView[]; poolTotal: number } {
   const mode = asMode(poll.mode);
   const rakeBps = clampRakeBps(poll.rakeBps);
@@ -273,9 +356,8 @@ function outcomeViews(poll: PollRow, outcomes: OutcomeRow[]): { views: PollOutco
     const share = mode === "staked" ? poolAmount : voteCount;
     // An empty poll is honest 50/50, never a made-up 62 %.
     const impliedPct = denominator > 0 ? Math.round((share / denominator) * 100) : 50;
-    const multiplier = mode === "staked" && poolAmount > 0
-      ? round2(((10_000 - rakeBps) / 10_000) * (poolTotal / poolAmount))
-      : 0;
+    const multiplier =
+      mode === "staked" && poolAmount > 0 ? round2(((10_000 - rakeBps) / 10_000) * (poolTotal / poolAmount)) : 0;
     return {
       key,
       label: OUTCOME_LABELS[key],
@@ -370,11 +452,15 @@ async function findPoll(db: AppDb, identifier: string): Promise<PollRow | null> 
 async function loadAccountPollState(db: AppDb, pollId: string, phone?: string | null) {
   if (!phone) return { myVote: null as PollOutcomeKey | null, myPositions: [] as PollPositionView[], myStake: 0 };
   const [positions, votes, pollRows] = await Promise.all([
-    db.select().from(schema.pollPositions)
+    db
+      .select()
+      .from(schema.pollPositions)
       .where(and(eq(schema.pollPositions.pollId, pollId), eq(schema.pollPositions.userId, phone)))
       .orderBy(desc(schema.pollPositions.createdAt))
       .limit(50),
-    db.select().from(schema.pollVotes)
+    db
+      .select()
+      .from(schema.pollVotes)
       .where(and(eq(schema.pollVotes.pollId, pollId), eq(schema.pollVotes.userId, phone)))
       .limit(1),
     db.select().from(schema.polls).where(eq(schema.polls.id, pollId)).limit(1)
@@ -397,23 +483,51 @@ export async function getPollSnapshot(identifier: string, phone?: string | null)
   if (!poll) return null;
   const outcomes = await db.select().from(schema.pollOutcomes).where(eq(schema.pollOutcomes.pollId, poll.id));
   const account = await loadAccountPollState(db, poll.id, phone);
-  return buildSnapshot(poll, outcomes, account);
+  const snapshot = buildSnapshot(poll, outcomes, account);
+
+  // Read-only receipt: the last resolution, without the admin identities. A
+  // user can see what was decided, when, and why it was challenged.
+  const [resolution] = await db
+    .select()
+    .from(schema.pollResolutions)
+    .where(eq(schema.pollResolutions.pollId, poll.id))
+    .orderBy(desc(schema.pollResolutions.createdAt))
+    .limit(1);
+  if (resolution) {
+    const proposed = String(resolution.proposedOutcomeKey || "");
+    snapshot.resolution = {
+      outcomeKey: proposed === "no" ? "no" : "yes",
+      status: String(resolution.status || ""),
+      note: resolution.note || null,
+      proposedAt: resolution.createdAt || null,
+      confirmedAt: resolution.confirmedAt || null,
+      finalizedAt: resolution.finalizedAt || null,
+      challenged: Boolean(resolution.challengedBy)
+    };
+  } else {
+    snapshot.resolution = null;
+  }
+
+  return snapshot;
 }
 
-export async function listPolls(options: {
-  status?: "open" | "closed" | "all" | "draft";
-  limit?: number;
-  phone?: string | null;
-} = {}): Promise<PollSnapshot[]> {
+export async function listPolls(
+  options: {
+    status?: "open" | "closed" | "all" | "draft";
+    limit?: number;
+    phone?: string | null;
+  } = {}
+): Promise<PollSnapshot[]> {
   const db = requirePollDb();
   const requested = options.status || "open";
   const limit = Math.min(Math.max(Number(options.limit) || 50, 1), 200);
 
-  const statusFilter = requested === "all"
-    ? undefined
-    : requested === "open"
-      ? inArray(schema.polls.status, ["open"])
-      : inArray(schema.polls.status, [requested]);
+  const statusFilter =
+    requested === "all"
+      ? undefined
+      : requested === "open"
+        ? inArray(schema.polls.status, ["open"])
+        : inArray(schema.polls.status, [requested]);
 
   const polls = await db
     .select()
@@ -427,17 +541,27 @@ export async function listPolls(options: {
   const outcomes = await db
     .select()
     .from(schema.pollOutcomes)
-    .where(inArray(schema.pollOutcomes.pollId, polls.map((poll) => poll.id)));
+    .where(
+      inArray(
+        schema.pollOutcomes.pollId,
+        polls.map((poll) => poll.id)
+      )
+    );
 
   let positionsByPoll = new Map<string, PositionRow[]>();
   if (options.phone) {
     const positions = await db
       .select()
       .from(schema.pollPositions)
-      .where(and(
-        eq(schema.pollPositions.userId, options.phone),
-        inArray(schema.pollPositions.pollId, polls.map((poll) => poll.id))
-      ));
+      .where(
+        and(
+          eq(schema.pollPositions.userId, options.phone),
+          inArray(
+            schema.pollPositions.pollId,
+            polls.map((poll) => poll.id)
+          )
+        )
+      );
     positionsByPoll = positions.reduce((map, position) => {
       const list = map.get(position.pollId) || [];
       list.push(position);
@@ -448,17 +572,43 @@ export async function listPolls(options: {
 
   const snapshots = polls.map((poll) => {
     const mine = positionsByPoll.get(poll.id) || [];
-    return buildSnapshot(poll, outcomes.filter((outcome) => outcome.pollId === poll.id), {
-      myPositions: mine.map((position) => toPositionView(position, poll)),
-      myStake: mine
-        .filter((position) => String(position.status) === "open")
-        .reduce((sum, position) => sum + Number(position.stake || 0), 0)
-    });
+    return buildSnapshot(
+      poll,
+      outcomes.filter((outcome) => outcome.pollId === poll.id),
+      {
+        myPositions: mine.map((position) => toPositionView(position, poll)),
+        myStake: mine
+          .filter((position) => String(position.status) === "open")
+          .reduce((sum, position) => sum + Number(position.stake || 0), 0)
+      }
+    );
   });
 
-  return requested === "open"
-    ? snapshots.filter((snapshot) => snapshot.status === "open")
-    : snapshots;
+  return requested === "open" ? snapshots.filter((snapshot) => snapshot.status === "open") : snapshots;
+}
+
+function positionPollView(poll: PollRow, outcomes: OutcomeRow[]): PollPositionView["poll"] {
+  const { views, poolTotal } = outcomeViews(poll, outcomes);
+  const yes = views.find((entry) => entry.key === "yes");
+  const no = views.find((entry) => entry.key === "no");
+  const rake = clampRakeBps(poll.rakeBps);
+  const multiplierFor = (poolAmount: number) =>
+    poolAmount > 0 ? round2(((10_000 - rake) / 10_000) * (poolTotal / poolAmount)) : 0;
+  return {
+    question: poll.question,
+    slug: poll.slug,
+    mode: asMode(poll.mode),
+    status: effectiveStatus(poll),
+    closesAt: poll.closesAt,
+    settledOutcomeKey: poll.settledOutcomeKey ? normalizeOutcomeKey(poll.settledOutcomeKey) : null,
+    image: poll.image || "",
+    category: poll.category || "General",
+    poolTotal,
+    yesPct: yes?.impliedPct ?? 50,
+    noPct: no?.impliedPct ?? 50,
+    yesMultiplier: multiplierFor(Number(yes?.poolAmount || 0)),
+    noMultiplier: multiplierFor(Number(no?.poolAmount || 0))
+  };
 }
 
 export async function getMyPollPositions(phone: string): Promise<PollPositionView[]> {
@@ -470,7 +620,21 @@ export async function getMyPollPositions(phone: string): Promise<PollPositionVie
     .where(eq(schema.pollPositions.userId, phone))
     .orderBy(desc(schema.pollPositions.createdAt))
     .limit(200);
-  return rows.map((row) => toPositionView(row.position, row.poll));
+  if (rows.length === 0) return [];
+
+  const pollIds = Array.from(new Set(rows.map((row) => row.poll.id)));
+  const outcomes = await db.select().from(schema.pollOutcomes).where(inArray(schema.pollOutcomes.pollId, pollIds));
+  const byPoll = new Map<string, OutcomeRow[]>();
+  for (const outcome of outcomes) {
+    const list = byPoll.get(outcome.pollId) || [];
+    list.push(outcome);
+    byPoll.set(outcome.pollId, list);
+  }
+
+  return rows.map((row) => ({
+    ...toPositionView(row.position, row.poll),
+    poll: positionPollView(row.poll, byPoll.get(row.poll.id) || [])
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -486,13 +650,15 @@ export async function stakeOnPoll(input: {
 }): Promise<PollSnapshot> {
   const phone = String(input.phone || "");
   if (!phone) throw new PollError("Sign in again.", 401);
-  const clientRequestId = String(input.clientRequestId || "").trim().slice(0, 64);
+  const clientRequestId = String(input.clientRequestId || "")
+    .trim()
+    .slice(0, 64);
   if (!clientRequestId) throw new PollError("A client request id is required.", 400);
   const outcomeKey = normalizeOutcomeKey(input.outcomeKey);
   const stake = shillings(input.amount);
   if (stake <= 0) throw new PollError("Enter a stake in whole shillings.", 400);
 
-  const config = await getSiteConfig().catch(() => ({} as SiteConfig));
+  const config = await getSiteConfig().catch(() => ({}) as SiteConfig);
   // The money branch is an explicit switch until the licence exists. The free
   // vote path never reaches this function.
   if (!isStakedPollsEnabled(config)) {
@@ -506,112 +672,107 @@ export async function stakeOnPoll(input: {
   const createdAt = nowIso();
   let replayed = false;
 
-  await withAdmissionSlot(() => db.transaction(async (tx) => {
-    const existing = await tx
-      .select()
-      .from(schema.pollPositions)
-      .where(and(
-        eq(schema.pollPositions.userId, phone),
-        eq(schema.pollPositions.clientRequestId, clientRequestId)
-      ))
-      .limit(1);
-    if (existing[0]) {
-      // A retry of a request that already committed. Return it, do not debit.
-      replayed = true;
-      return;
-    }
-
-    const pollRows = await tx
-      .select()
-      .from(schema.polls)
-      .where(eq(schema.polls.id, String(input.pollId || "")))
-      .limit(1)
-      .for("update");
-    const poll = pollRows[0];
-    if (!poll) throw new PollError("This poll does not exist.", 404);
-    if (asMode(poll.mode) !== "staked") throw new PollError("This poll does not take stakes.", 409);
-    if (asStatus(poll.status) !== "open") throw new PollError("This poll is closed.", 409);
-    if (isClosedNow(poll)) throw new PollError("This poll closed already.", 409);
-
-    const minStake = Math.max(shillings(poll.minStake), getPollMinStake(config));
-    if (stake < minStake) {
-      throw new PollError(`Minimum stake is UGX ${minStake.toLocaleString()}.`, 400);
-    }
-
-    const perUserCap = shillings(poll.perUserCap) || getPollPerUserCap(config);
-    if (perUserCap > 0) {
-      const mine = await tx
-        .select({ value: sql<number>`COALESCE(SUM(${schema.pollPositions.stake}), 0)` })
+  await withAdmissionSlot(() =>
+    db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
         .from(schema.pollPositions)
-        .where(and(
-          eq(schema.pollPositions.pollId, poll.id),
-          eq(schema.pollPositions.userId, phone),
-          eq(schema.pollPositions.status, "open")
-        ));
-      if (Number(mine[0]?.value || 0) + stake > perUserCap) {
-        throw new PollError(`You can stake at most UGX ${perUserCap.toLocaleString()} on this poll.`, 400);
+        .where(and(eq(schema.pollPositions.userId, phone), eq(schema.pollPositions.clientRequestId, clientRequestId)))
+        .limit(1);
+      if (existing[0]) {
+        // A retry of a request that already committed. Return it, do not debit.
+        replayed = true;
+        return;
       }
-    }
 
-    // Conditional debit: the balance must cover this stake at the moment the
-    // UPDATE runs, not when the request started.
-    const debit = await tx
-      .update(schema.users)
-      .set({
-        rechargeBalance: sql`${schema.users.rechargeBalance} - ${stake}`,
-        stakedTotal: sql`${schema.users.stakedTotal} + ${stake}`
-      })
-      .where(and(
-        eq(schema.users.phone, phone),
-        sql`${schema.users.rechargeBalance} >= ${stake}`
-      ));
-    if (affectedRows(debit) === 0) {
-      throw new PollError("Your trading balance does not cover this stake.", 400);
-    }
+      const pollRows = await tx
+        .select()
+        .from(schema.polls)
+        .where(eq(schema.polls.id, String(input.pollId || "")))
+        .limit(1)
+        .for("update");
+      const poll = pollRows[0];
+      if (!poll) throw new PollError("This poll does not exist.", 404);
+      if (asMode(poll.mode) !== "staked") throw new PollError("This poll does not take stakes.", 409);
+      if (asStatus(poll.status) !== "open") throw new PollError("This poll is closed.", 409);
+      if (isClosedNow(poll)) throw new PollError("This poll closed already.", 409);
 
-    await tx.insert(schema.pollPositions).values({
-      id: positionId,
-      pollId: poll.id,
-      userId: phone,
-      outcomeKey,
-      stake,
-      status: "open",
-      payout: 0,
-      clientRequestId,
-      createdAt
-    });
+      const minStake = Math.max(shillings(poll.minStake), getPollMinStake(config));
+      if (stake < minStake) {
+        throw new PollError(`Minimum stake is UGX ${minStake.toLocaleString()}.`, 400);
+      }
 
-    await tx
-      .update(schema.pollOutcomes)
-      .set({
-        poolAmount: sql`${schema.pollOutcomes.poolAmount} + ${stake}`,
-        stakeCount: sql`${schema.pollOutcomes.stakeCount} + 1`
-      })
-      .where(and(
-        eq(schema.pollOutcomes.pollId, poll.id),
-        eq(schema.pollOutcomes.key, outcomeKey)
-      ));
+      const perUserCap = shillings(poll.perUserCap) || getPollPerUserCap(config);
+      if (perUserCap > 0) {
+        const mine = await tx
+          .select({ value: sql<number>`COALESCE(SUM(${schema.pollPositions.stake}), 0)` })
+          .from(schema.pollPositions)
+          .where(
+            and(
+              eq(schema.pollPositions.pollId, poll.id),
+              eq(schema.pollPositions.userId, phone),
+              eq(schema.pollPositions.status, "open")
+            )
+          );
+        if (Number(mine[0]?.value || 0) + stake > perUserCap) {
+          throw new PollError(`You can stake at most UGX ${perUserCap.toLocaleString()} on this poll.`, 400);
+        }
+      }
 
-    await tx
-      .update(schema.polls)
-      .set({
-        escrowTotal: sql`${schema.polls.escrowTotal} + ${stake}`,
-        updatedAt: createdAt
-      })
-      .where(eq(schema.polls.id, poll.id));
+      // Conditional debit: the balance must cover this stake at the moment the
+      // UPDATE runs, not when the request started.
+      const debit = await tx
+        .update(schema.users)
+        .set({
+          points: sql`${schema.users.points} - ${stake}`,
+          stakedTotal: sql`${schema.users.stakedTotal} + ${stake}`
+        })
+        .where(and(eq(schema.users.phone, phone), sql`${schema.users.points} >= ${stake}`));
+      if (affectedRows(debit) === 0) {
+        throw new PollError("Your balance does not cover this stake.", 400);
+      }
 
-    await tx.insert(schema.transactions).values({
-      id: `PST-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
-      userId: phone,
-      type: "poll_stake",
-      amount: stake,
-      currency: "UGX",
-      status: "SUCCESSFUL",
-      mode: "poll",
-      metadata: { pollId: poll.id, outcomeKey, positionId },
-      timestamp: createdAt
-    });
-  }));
+      await tx.insert(schema.pollPositions).values({
+        id: positionId,
+        pollId: poll.id,
+        userId: phone,
+        outcomeKey,
+        stake,
+        status: "open",
+        payout: 0,
+        clientRequestId,
+        createdAt
+      });
+
+      await tx
+        .update(schema.pollOutcomes)
+        .set({
+          poolAmount: sql`${schema.pollOutcomes.poolAmount} + ${stake}`,
+          stakeCount: sql`${schema.pollOutcomes.stakeCount} + 1`
+        })
+        .where(and(eq(schema.pollOutcomes.pollId, poll.id), eq(schema.pollOutcomes.key, outcomeKey)));
+
+      await tx
+        .update(schema.polls)
+        .set({
+          escrowTotal: sql`${schema.polls.escrowTotal} + ${stake}`,
+          updatedAt: createdAt
+        })
+        .where(eq(schema.polls.id, poll.id));
+
+      await tx.insert(schema.transactions).values({
+        id: `PST-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
+        userId: phone,
+        type: "poll_stake",
+        amount: stake,
+        currency: "UGX",
+        status: "SUCCESSFUL",
+        mode: "poll",
+        metadata: { pollId: poll.id, outcomeKey, positionId },
+        timestamp: createdAt
+      });
+    })
+  );
 
   const snapshot = await getPollSnapshot(String(input.pollId), phone);
   if (!snapshot) throw new PollError("The stake was recorded, but the poll could not be reloaded.", 500);
@@ -677,10 +838,7 @@ export async function castFreeVote(input: {
       .update(schema.pollOutcomes)
       .set({ voteCount: sql`${schema.pollOutcomes.voteCount} + 1` })
       .where(and(eq(schema.pollOutcomes.pollId, poll.id), eq(schema.pollOutcomes.key, outcomeKey)));
-    await tx
-      .update(schema.polls)
-      .set({ updatedAt: nowIso() })
-      .where(eq(schema.polls.id, poll.id));
+    await tx.update(schema.polls).set({ updatedAt: nowIso() }).where(eq(schema.polls.id, poll.id));
   });
 
   const snapshot = await getPollSnapshot(String(input.pollId), phone);
@@ -738,6 +896,7 @@ export async function createPoll(input: {
   question: unknown;
   description?: unknown;
   category?: unknown;
+  image?: unknown;
   mode?: unknown;
   closesAt?: unknown;
   rakeBps?: unknown;
@@ -745,7 +904,6 @@ export async function createPoll(input: {
   perUserCap?: unknown;
   rulesText?: unknown;
   resolutionSourceUrl?: unknown;
-  image?: unknown;
 }): Promise<PollSnapshot> {
   const db = requirePollDb();
   const question = String(input.question || "").trim();
@@ -758,26 +916,42 @@ export async function createPoll(input: {
   if (!Number.isFinite(closesAtMs)) throw new PollError("Choose when the poll closes.", 400);
   if (closesAtMs <= Date.now()) throw new PollError("The close time has to be in the future.", 400);
 
-  const config = await getSiteConfig().catch(() => ({} as SiteConfig));
+  const config = await getSiteConfig().catch(() => ({}) as SiteConfig);
   const now = nowIso();
   const id = `poll_${crypto.randomBytes(8).toString("hex")}`;
+  const minStake = shillings(input.minStake) || getPollMinStake(config);
+  const perUserCap = shillings(input.perUserCap) || getPollPerUserCap(config);
+  if (perUserCap > 0 && perUserCap < minStake) {
+    throw new PollError("The per-account cap has to be at least the minimum stake. Set it to 0 for no cap.", 400);
+  }
 
   await db.transaction(async (tx) => {
     await tx.insert(schema.polls).values({
       id,
       slug: slugifyQuestion(question),
       question,
-      description: String(input.description || "").trim().slice(0, 2_000),
-      category: String(input.category || "General").trim().slice(0, 64) || "General",
-      image: String(input.image || "").trim().slice(0, 512),
+      description: String(input.description || "")
+        .trim()
+        .slice(0, 2_000),
+      category:
+        String(input.category || "General")
+          .trim()
+          .slice(0, 64) || "General",
+      image: String(input.image || "")
+        .trim()
+        .slice(0, 512),
       mode,
       status: "draft",
-      rulesText: String(input.rulesText || "").trim().slice(0, 5_000),
-      resolutionSourceUrl: String(input.resolutionSourceUrl || "").trim().slice(0, 512),
+      rulesText: String(input.rulesText || "")
+        .trim()
+        .slice(0, 5_000),
+      resolutionSourceUrl: String(input.resolutionSourceUrl || "")
+        .trim()
+        .slice(0, 512),
       closesAt,
       rakeBps: clampRakeBps(input.rakeBps ?? getPollRakeBps(config)),
-      minStake: shillings(input.minStake) || getPollMinStake(config),
-      perUserCap: shillings(input.perUserCap) || getPollPerUserCap(config),
+      minStake,
+      perUserCap,
       createdBy: String(input.createdBy || "").slice(0, 32),
       createdAt: now,
       updatedAt: now
@@ -799,20 +973,28 @@ export async function createPoll(input: {
   return snapshot;
 }
 
-export async function updateDraftPoll(pollId: string, patch: {
-  question?: unknown;
-  description?: unknown;
-  category?: unknown;
-  mode?: unknown;
-  closesAt?: unknown;
-  rakeBps?: unknown;
-  minStake?: unknown;
-  perUserCap?: unknown;
-  rulesText?: unknown;
-  resolutionSourceUrl?: unknown;
-}): Promise<PollSnapshot> {
+export async function updateDraftPoll(
+  pollId: string,
+  patch: {
+    question?: unknown;
+    description?: unknown;
+    category?: unknown;
+    image?: unknown;
+    mode?: unknown;
+    closesAt?: unknown;
+    rakeBps?: unknown;
+    minStake?: unknown;
+    perUserCap?: unknown;
+    rulesText?: unknown;
+    resolutionSourceUrl?: unknown;
+  }
+): Promise<PollSnapshot> {
   const db = requirePollDb();
-  const rows = await db.select().from(schema.polls).where(eq(schema.polls.id, String(pollId || ""))).limit(1);
+  const rows = await db
+    .select()
+    .from(schema.polls)
+    .where(eq(schema.polls.id, String(pollId || "")))
+    .limit(1);
   const poll = rows[0];
   if (!poll) throw new PollError("This poll does not exist.", 404);
   if (asStatus(poll.status) !== "draft") {
@@ -826,8 +1008,19 @@ export async function updateDraftPoll(pollId: string, patch: {
     update.question = question.slice(0, 255);
     update.slug = slugifyQuestion(question);
   }
-  if (patch.description !== undefined) update.description = String(patch.description || "").trim().slice(0, 2_000);
-  if (patch.category !== undefined) update.category = String(patch.category || "General").trim().slice(0, 64) || "General";
+  if (patch.description !== undefined)
+    update.description = String(patch.description || "")
+      .trim()
+      .slice(0, 2_000);
+  if (patch.image !== undefined)
+    update.image = String(patch.image || "")
+      .trim()
+      .slice(0, 512);
+  if (patch.category !== undefined)
+    update.category =
+      String(patch.category || "General")
+        .trim()
+        .slice(0, 64) || "General";
   if (patch.mode !== undefined) update.mode = String(patch.mode) === "staked" ? "staked" : "free";
   if (patch.closesAt !== undefined) {
     const closesAt = String(patch.closesAt || "").trim();
@@ -840,12 +1033,25 @@ export async function updateDraftPoll(pollId: string, patch: {
   if (patch.rakeBps !== undefined) update.rakeBps = clampRakeBps(patch.rakeBps);
   if (patch.minStake !== undefined) update.minStake = shillings(patch.minStake) || DEFAULT_MIN_STAKE;
   if (patch.perUserCap !== undefined) update.perUserCap = shillings(patch.perUserCap);
-  if (patch.rulesText !== undefined) update.rulesText = String(patch.rulesText || "").trim().slice(0, 5_000);
+  const nextMinStake = patch.minStake !== undefined ? shillings(update.minStake) : shillings(poll.minStake);
+  const nextPerUserCap = patch.perUserCap !== undefined ? shillings(update.perUserCap) : shillings(poll.perUserCap);
+  if (nextPerUserCap > 0 && nextPerUserCap < nextMinStake) {
+    throw new PollError("The per-account cap has to be at least the minimum stake. Set it to 0 for no cap.", 400);
+  }
+  if (patch.rulesText !== undefined)
+    update.rulesText = String(patch.rulesText || "")
+      .trim()
+      .slice(0, 5_000);
   if (patch.resolutionSourceUrl !== undefined) {
-    update.resolutionSourceUrl = String(patch.resolutionSourceUrl || "").trim().slice(0, 512);
+    update.resolutionSourceUrl = String(patch.resolutionSourceUrl || "")
+      .trim()
+      .slice(0, 512);
   }
 
-  await db.update(schema.polls).set(update as any).where(eq(schema.polls.id, poll.id));
+  await db
+    .update(schema.polls)
+    .set(update as any)
+    .where(eq(schema.polls.id, poll.id));
   const snapshot = await getPollSnapshot(poll.id);
   if (!snapshot) throw new PollError("The poll was saved, but it could not be reloaded.", 500);
   return snapshot;
@@ -895,10 +1101,7 @@ export async function closePoll(pollId: string): Promise<PollSnapshot> {
     if (status === "settled" || status === "void") throw new PollError("This poll is already finished.", 409);
     if (status === "draft") throw new PollError("Publish the poll before closing it.", 409);
     if (status === "closed") return;
-    await tx
-      .update(schema.polls)
-      .set({ status: "closed", updatedAt: nowIso() })
-      .where(eq(schema.polls.id, poll.id));
+    await tx.update(schema.polls).set({ status: "closed", updatedAt: nowIso() }).where(eq(schema.polls.id, poll.id));
   });
   const snapshot = await getPollSnapshot(pollId);
   if (!snapshot) throw new PollError("The poll was closed, but it could not be reloaded.", 500);
@@ -906,150 +1109,409 @@ export async function closePoll(pollId: string): Promise<PollSnapshot> {
   return snapshot;
 }
 
-export async function settlePoll(input: {
+const RESOLUTION_CHALLENGE_MS = 2 * 60 * 60 * 1000;
+const RESOLUTION_PREFIX = "PRZ";
+
+type ResolutionRow = typeof schema.pollResolutions.$inferSelect;
+
+async function activeResolutionForPoll(
+  tx: Parameters<Parameters<AppDb["transaction"]>[0]>[0],
+  pollId: string
+): Promise<ResolutionRow | undefined> {
+  const rows = await tx
+    .select()
+    .from(schema.pollResolutions)
+    .where(
+      and(
+        eq(schema.pollResolutions.pollId, pollId),
+        inArray(schema.pollResolutions.status, ["proposed", "confirmed", "challenged"])
+      )
+    )
+    .limit(1);
+  return rows[0];
+}
+
+function resolutionFailure(message: string, statusCode = 409): PollError {
+  return new PollError(message, statusCode);
+}
+
+export async function createResolution(input: {
   pollId: string;
+  adminPhone: string;
   outcomeKey: unknown;
-  settledBy: string;
-}): Promise<PollSnapshot> {
+  note?: unknown;
+  bond?: unknown;
+}): Promise<ResolutionRow> {
   const outcomeKey = normalizeOutcomeKey(input.outcomeKey);
   const db = requirePollDb();
+  const now = nowIso();
 
-  await withAdmissionSlot(() => db.transaction(async (tx) => {
-    const pollRows = await tx
+  return db.transaction(async (tx) => {
+    const [poll] = await tx
       .select()
       .from(schema.polls)
       .where(eq(schema.polls.id, String(input.pollId || "")))
       .limit(1)
       .for("update");
-    const poll = pollRows[0];
     if (!poll) throw new PollError("This poll does not exist.", 404);
     const status = asStatus(poll.status);
-    if (status === "settled") throw new PollError("This poll is already settled.", 409);
-    if (status === "void") throw new PollError("A voided poll cannot be settled.", 409);
-    if (status === "draft") throw new PollError("Publish the poll before settling it.", 409);
-    if (!isClosedNow(poll) && status === "open") {
-      // Settling a live poll would price a pool users can still move.
-      throw new PollError("Close the poll before settling it.", 409);
+    if (status !== "open" && status !== "closed") {
+      throw resolutionFailure("A resolution can only be proposed while a poll is open or closed.");
     }
 
-    const outcomeRows = await tx
-      .select()
-      .from(schema.pollOutcomes)
-      .where(eq(schema.pollOutcomes.pollId, poll.id));
-    const totalPool = outcomeRows.reduce((sum, row) => sum + Math.max(0, Number(row.poolAmount || 0)), 0);
-    const rakeBps = clampRakeBps(poll.rakeBps);
-    const rake = Math.floor((totalPool * rakeBps) / 10_000);
-    const netPool = Math.max(0, totalPool - rake);
-    const winningPool = Math.max(0, Number(outcomeRows.find((row) => String(row.key) === outcomeKey)?.poolAmount || 0));
+    const outcomeRows = await tx.select().from(schema.pollOutcomes).where(eq(schema.pollOutcomes.pollId, poll.id));
+    if (!outcomeRows.some((row) => String(row.key) === outcomeKey)) {
+      throw new PollError("That outcome does not exist on this poll.", 400);
+    }
 
-    const openPositions = await tx
+    const active = await activeResolutionForPoll(tx, poll.id);
+    if (active) throw resolutionFailure("This poll already has an active resolution.");
+
+    const row: ResolutionRow = {
+      id: `${RESOLUTION_PREFIX}-${crypto.randomBytes(9).toString("hex")}`,
+      pollId: poll.id,
+      proposedOutcomeKey: outcomeKey,
+      note: String(input.note || "").slice(0, 1000) || null,
+      bond: Math.max(0, Number(input.bond) || 0),
+      status: "proposed",
+      proposedBy: input.adminPhone,
+      confirmedBy: null,
+      confirmedAt: null,
+      challengeDeadline: null,
+      finalizedBy: null,
+      finalizedAt: null,
+      challengedBy: null,
+      challengeNote: null,
+      cancelledAt: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    await tx.insert(schema.pollResolutions).values(row);
+    return row;
+  });
+}
+
+export async function confirmResolution(input: { resolutionId: string; adminPhone: string }): Promise<ResolutionRow> {
+  const db = requirePollDb();
+  const now = nowIso();
+  return db.transaction(async (tx) => {
+    const [resolution] = await tx
       .select()
-      .from(schema.pollPositions)
-      .where(and(
-        eq(schema.pollPositions.pollId, poll.id),
-        eq(schema.pollPositions.status, "open")
-      ))
+      .from(schema.pollResolutions)
+      .where(eq(schema.pollResolutions.id, String(input.resolutionId || "")))
+      .limit(1)
       .for("update");
-
-    const settledAt = nowIso();
-    const winnerPayouts = new Map<string, number>();
-    let paidTotal = 0;
-
-    if (winningPool > 0) {
-      for (const position of openPositions) {
-        if (String(position.outcomeKey) !== outcomeKey) continue;
-        const payout = Math.floor((Number(position.stake || 0) * netPool) / winningPool);
-        winnerPayouts.set(position.id, payout);
-        paidTotal += payout;
-      }
-    }
-
-    // Flooring leaves sub-shilling dust per winning position. It joins the rake
-    // instead of being invented, so the ledger always balances.
-    const dust = Math.max(0, netPool - paidTotal);
-    const rakeTotal = rake + dust;
-
-    const loserIds = openPositions
-      .filter((position) => String(position.outcomeKey) !== outcomeKey)
-      .map((position) => position.id);
-
-    for (const position of openPositions) {
-      const payout = winnerPayouts.get(position.id) || 0;
-      await tx
-        .update(schema.pollPositions)
-        .set({
-          status: String(position.outcomeKey) === outcomeKey ? "won" : "lost",
-          payout,
-          settledAt
-        })
-        .where(eq(schema.pollPositions.id, position.id));
-    }
-
-    // Losers are already recorded above; the bulk write is a belt-and-braces
-    // sweep in case a concurrent reader inserted while we walked the list.
-    if (loserIds.length > 0) {
-      await tx
-        .update(schema.pollPositions)
-        .set({ status: "lost", payout: 0, settledAt })
-        .where(and(
-          inArray(schema.pollPositions.id, loserIds),
-          eq(schema.pollPositions.status, "open")
-        ));
-    }
-
-    // One update per account: the payout lands in withdrawable points, the
-    // settled stake leaves `stakedTotal` (a loser's stake leaves too, it just
-    // does not come back), and the pool can never read as still locked.
-    const stakeByUser = new Map<string, number>();
-    const payoutByUser = new Map<string, number>();
-    for (const position of openPositions) {
-      const stake = Number(position.stake || 0);
-      stakeByUser.set(position.userId, (stakeByUser.get(position.userId) || 0) + stake);
-      const payout = winnerPayouts.get(position.id) || 0;
-      if (payout > 0) {
-        payoutByUser.set(position.userId, (payoutByUser.get(position.userId) || 0) + payout);
-      }
-    }
-    for (const [phone, staked] of stakeByUser) {
-      const payout = payoutByUser.get(phone) || 0;
-      await tx
-        .update(schema.users)
-        .set({
-          points: sql`${schema.users.points} + ${payout}`,
-          winningsTotal: sql`${schema.users.winningsTotal} + ${payout}`,
-          stakedTotal: sql`GREATEST(${schema.users.stakedTotal} - ${staked}, 0)`
-        })
-        .where(eq(schema.users.phone, phone));
-    }
-
-    for (const position of openPositions) {
-      const payout = winnerPayouts.get(position.id) || 0;
-      if (payout <= 0) continue;
-      await tx.insert(schema.transactions).values({
-        id: `PPY-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
-        userId: position.userId,
-        type: "poll_payout",
-        amount: payout,
-        currency: "UGX",
-        status: "SUCCESSFUL",
-        mode: "poll",
-        metadata: { pollId: poll.id, outcomeKey, positionId: position.id },
-        timestamp: settledAt
-      });
+    if (!resolution) throw new PollError("This resolution does not exist.", 404);
+    if (resolution.status === "confirmed" || resolution.status === "challenged") return resolution;
+    if (resolution.status !== "proposed") {
+      throw resolutionFailure("Only a proposed resolution can be confirmed.");
     }
 
     await tx
-      .update(schema.polls)
+      .update(schema.pollResolutions)
       .set({
-        status: "settled",
-        settledOutcomeKey: outcomeKey,
-        resolvedAt: settledAt,
-        escrowTotal: 0,
-        rakeCollected: sql`${schema.polls.rakeCollected} + ${rakeTotal}`,
-        updatedAt: settledAt
+        status: "confirmed",
+        confirmedBy: input.adminPhone,
+        confirmedAt: now,
+        challengeDeadline: new Date(Date.now() + RESOLUTION_CHALLENGE_MS).toISOString(),
+        updatedAt: now
       })
-      .where(eq(schema.polls.id, poll.id));
-  }));
+      .where(eq(schema.pollResolutions.id, resolution.id));
+    const [updated] = await tx
+      .select()
+      .from(schema.pollResolutions)
+      .where(eq(schema.pollResolutions.id, resolution.id))
+      .limit(1);
+    return updated || resolution;
+  });
+}
+
+export async function finalizeResolution(input: { resolutionId: string; adminPhone: string }): Promise<ResolutionRow> {
+  const db = requirePollDb();
+  const now = nowIso();
+
+  const [resolution] = await db
+    .select()
+    .from(schema.pollResolutions)
+    .where(eq(schema.pollResolutions.id, String(input.resolutionId || "")))
+    .limit(1);
+  if (!resolution) throw new PollError("This resolution does not exist.", 404);
+  if (resolution.status === "finalized") return resolution;
+  if (resolution.status !== "confirmed") {
+    throw resolutionFailure("Only a confirmed resolution can be finalized.");
+  }
+  if (!resolution.challengeDeadline || Date.parse(resolution.challengeDeadline) > Date.now()) {
+    throw resolutionFailure("The challenge window is still open.");
+  }
+
+  await settlePoll({
+    pollId: resolution.pollId,
+    outcomeKey: resolution.proposedOutcomeKey,
+    settledBy: input.adminPhone,
+    resolutionId: resolution.id
+  });
+
+  await db
+    .update(schema.pollResolutions)
+    .set({
+      status: "finalized",
+      finalizedBy: input.adminPhone,
+      finalizedAt: now,
+      updatedAt: now
+    })
+    .where(eq(schema.pollResolutions.id, resolution.id));
+  const [updated] = await db
+    .select()
+    .from(schema.pollResolutions)
+    .where(eq(schema.pollResolutions.id, resolution.id))
+    .limit(1);
+  if (!updated) {
+    // The settlement is already live; keep it. A failed bookkeeping update
+    // must not roll money back after the fact.
+    console.error(`Resolution ${resolution.id} settled but was not marked finalized`);
+  }
+  return updated || { ...resolution, status: "finalized", finalizedBy: input.adminPhone, finalizedAt: now };
+}
+
+export async function challengeResolution(input: {
+  resolutionId: string;
+  adminPhone: string;
+  note?: unknown;
+}): Promise<ResolutionRow> {
+  const db = requirePollDb();
+  const now = nowIso();
+  return db.transaction(async (tx) => {
+    const [resolution] = await tx
+      .select()
+      .from(schema.pollResolutions)
+      .where(eq(schema.pollResolutions.id, String(input.resolutionId || "")))
+      .limit(1)
+      .for("update");
+    if (!resolution) throw new PollError("This resolution does not exist.", 404);
+    if (resolution.status === "challenged") return resolution;
+    if (resolution.status !== "confirmed") {
+      throw resolutionFailure("Only a confirmed resolution can be challenged.");
+    }
+    if (!resolution.challengeDeadline || Date.parse(resolution.challengeDeadline) <= Date.now()) {
+      throw resolutionFailure("The challenge window has closed.");
+    }
+    await tx
+      .update(schema.pollResolutions)
+      .set({
+        status: "challenged",
+        challengedBy: input.adminPhone,
+        challengeNote: String(input.note || "").slice(0, 1000) || null,
+        updatedAt: now
+      })
+      .where(eq(schema.pollResolutions.id, resolution.id));
+    const [updated] = await tx
+      .select()
+      .from(schema.pollResolutions)
+      .where(eq(schema.pollResolutions.id, resolution.id))
+      .limit(1);
+    return updated || resolution;
+  });
+}
+
+export async function cancelResolution(input: { resolutionId: string; adminPhone: string }): Promise<ResolutionRow> {
+  const db = requirePollDb();
+  const now = nowIso();
+  return db.transaction(async (tx) => {
+    const [resolution] = await tx
+      .select()
+      .from(schema.pollResolutions)
+      .where(eq(schema.pollResolutions.id, String(input.resolutionId || "")))
+      .limit(1)
+      .for("update");
+    if (!resolution) throw new PollError("This resolution does not exist.", 404);
+    if (resolution.status === "cancelled") return resolution;
+    if (resolution.status === "finalized") throw resolutionFailure("A finalized resolution cannot be cancelled.");
+    await tx
+      .update(schema.pollResolutions)
+      .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+      .where(eq(schema.pollResolutions.id, resolution.id));
+    const [updated] = await tx
+      .select()
+      .from(schema.pollResolutions)
+      .where(eq(schema.pollResolutions.id, resolution.id))
+      .limit(1);
+    return updated || resolution;
+  });
+}
+
+export async function listPollResolutions(pollId: string): Promise<ResolutionRow[]> {
+  const db = requirePollDb();
+  return db
+    .select()
+    .from(schema.pollResolutions)
+    .where(eq(schema.pollResolutions.pollId, String(pollId || "")))
+    .orderBy(desc(schema.pollResolutions.createdAt));
+}
+
+export async function settlePoll(input: {
+  pollId: string;
+  outcomeKey: unknown;
+  settledBy: string;
+  resolutionId?: string;
+}): Promise<PollSnapshot> {
+  const outcomeKey = normalizeOutcomeKey(input.outcomeKey);
+  const db = requirePollDb();
+
+  await withAdmissionSlot(() =>
+    db.transaction(async (tx) => {
+      const pollRows = await tx
+        .select()
+        .from(schema.polls)
+        .where(eq(schema.polls.id, String(input.pollId || "")))
+        .limit(1)
+        .for("update");
+      const poll = pollRows[0];
+      if (!poll) throw new PollError("This poll does not exist.", 404);
+      const status = asStatus(poll.status);
+      if (status === "settled") throw new PollError("This poll is already settled.", 409);
+      if (status === "void") throw new PollError("A voided poll cannot be settled.", 409);
+      if (status === "draft") throw new PollError("Publish the poll before settling it.", 409);
+      if (!isClosedNow(poll) && status === "open") {
+        // Settling a live poll would price a pool users can still move.
+        throw new PollError("Close the poll before settling it.", 409);
+      }
+
+      // An admin who can win (or lose) money on this poll must not be the one who
+      // decides the outcome. The resolution path funnels through here too, so a
+      // finalize by a conflicted admin is blocked as well.
+      const insider = await tx
+        .select({ id: schema.pollPositions.id })
+        .from(schema.pollPositions)
+        .where(
+          and(
+            eq(schema.pollPositions.pollId, poll.id),
+            eq(schema.pollPositions.userId, String(input.settledBy || "")),
+            eq(schema.pollPositions.status, "open")
+          )
+        )
+        .limit(1);
+      if (insider.length > 0) {
+        throw new PollError("An account holding a position on this poll cannot settle it.", 403);
+      }
+
+      const outcomeRows = await tx.select().from(schema.pollOutcomes).where(eq(schema.pollOutcomes.pollId, poll.id));
+
+      const openPositions = await tx
+        .select()
+        .from(schema.pollPositions)
+        .where(and(eq(schema.pollPositions.pollId, poll.id), eq(schema.pollPositions.status, "open")))
+        .for("update");
+
+      const settlement = computeSettlement({
+        outcomePools: {
+          yes: Number(outcomeRows.find((row) => String(row.key) === "yes")?.poolAmount || 0),
+          no: Number(outcomeRows.find((row) => String(row.key) === "no")?.poolAmount || 0)
+        },
+        positions: openPositions.map((position) => ({
+          id: position.id,
+          outcomeKey: String(position.outcomeKey),
+          stake: Number(position.stake || 0)
+        })),
+        outcomeKey,
+        rakeBps: clampRakeBps(poll.rakeBps)
+      });
+      const { winnerPayouts, rakeTotal } = settlement;
+
+      const settledAt = nowIso();
+      if (!input.resolutionId) {
+        // A direct settlement is an override. It still wins, but it must not
+        // leave a confirmed resolution waiting to finalize against a settled poll.
+        await tx
+          .update(schema.pollResolutions)
+          .set({ status: "cancelled", cancelledAt: settledAt, updatedAt: settledAt })
+          .where(
+            and(
+              eq(schema.pollResolutions.pollId, poll.id),
+              inArray(schema.pollResolutions.status, ["proposed", "confirmed", "challenged"])
+            )
+          );
+      }
+
+      const loserIds = openPositions
+        .filter((position) => String(position.outcomeKey) !== outcomeKey)
+        .map((position) => position.id);
+
+      for (const position of openPositions) {
+        const payout = winnerPayouts.get(position.id) || 0;
+        await tx
+          .update(schema.pollPositions)
+          .set({
+            status: String(position.outcomeKey) === outcomeKey ? "won" : "lost",
+            payout,
+            settledAt
+          })
+          .where(eq(schema.pollPositions.id, position.id));
+      }
+
+      // Losers are already recorded above; the bulk write is a belt-and-braces
+      // sweep in case a concurrent reader inserted while we walked the list.
+      if (loserIds.length > 0) {
+        await tx
+          .update(schema.pollPositions)
+          .set({ status: "lost", payout: 0, settledAt })
+          .where(and(inArray(schema.pollPositions.id, loserIds), eq(schema.pollPositions.status, "open")));
+      }
+
+      // One update per account: the payout lands in balance, the
+      // settled stake leaves `stakedTotal` (a loser's stake leaves too, it just
+      // does not come back), and the pool can never read as still locked.
+      const stakeByUser = new Map<string, number>();
+      const payoutByUser = new Map<string, number>();
+      for (const position of openPositions) {
+        const stake = Number(position.stake || 0);
+        stakeByUser.set(position.userId, (stakeByUser.get(position.userId) || 0) + stake);
+        const payout = winnerPayouts.get(position.id) || 0;
+        if (payout > 0) {
+          payoutByUser.set(position.userId, (payoutByUser.get(position.userId) || 0) + payout);
+        }
+      }
+      for (const [phone, staked] of stakeByUser) {
+        const payout = payoutByUser.get(phone) || 0;
+        await tx
+          .update(schema.users)
+          .set({
+            points: sql`${schema.users.points} + ${payout}`,
+            winningsTotal: sql`${schema.users.winningsTotal} + ${payout}`,
+            stakedTotal: sql`GREATEST(${schema.users.stakedTotal} - ${staked}, 0)`
+          })
+          .where(eq(schema.users.phone, phone));
+      }
+
+      for (const position of openPositions) {
+        const payout = winnerPayouts.get(position.id) || 0;
+        if (payout <= 0) continue;
+        await tx.insert(schema.transactions).values({
+          id: `PPY-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
+          userId: position.userId,
+          type: "poll_payout",
+          amount: payout,
+          currency: "UGX",
+          status: "SUCCESSFUL",
+          mode: "poll",
+          metadata: { pollId: poll.id, outcomeKey, positionId: position.id, resolutionId: input.resolutionId || null },
+          timestamp: settledAt
+        });
+      }
+
+      await tx
+        .update(schema.polls)
+        .set({
+          status: "settled",
+          settledOutcomeKey: outcomeKey,
+          resolutionId: input.resolutionId || null,
+          resolvedAt: settledAt,
+          escrowTotal: 0,
+          rakeCollected: sql`${schema.polls.rakeCollected} + ${rakeTotal}`,
+          updatedAt: settledAt
+        })
+        .where(eq(schema.polls.id, poll.id));
+    })
+  );
 
   const snapshot = await getPollSnapshot(input.pollId);
   if (!snapshot) throw new PollError("The poll was settled, but it could not be reloaded.", 500);
@@ -1057,89 +1519,97 @@ export async function settlePoll(input: {
   return snapshot;
 }
 
-export async function voidPoll(input: {
-  pollId: string;
-  reason: unknown;
-  voidedBy: string;
-}): Promise<PollSnapshot> {
-  const reason = String(input.reason || "").trim().slice(0, 500) || "Voided by an administrator.";
+export async function voidPoll(input: { pollId: string; reason: unknown; voidedBy: string }): Promise<PollSnapshot> {
+  const reason =
+    String(input.reason || "")
+      .trim()
+      .slice(0, 500) || "Voided by an administrator.";
   const db = requirePollDb();
 
-  await withAdmissionSlot(() => db.transaction(async (tx) => {
-    const pollRows = await tx
-      .select()
-      .from(schema.polls)
-      .where(eq(schema.polls.id, String(input.pollId || "")))
-      .limit(1)
-      .for("update");
-    const poll = pollRows[0];
-    if (!poll) throw new PollError("This poll does not exist.", 404);
-    const status = asStatus(poll.status);
-    if (status === "settled") throw new PollError("A settled poll cannot be voided.", 409);
-    if (status === "void") throw new PollError("This poll is already void.", 409);
+  await withAdmissionSlot(() =>
+    db.transaction(async (tx) => {
+      const pollRows = await tx
+        .select()
+        .from(schema.polls)
+        .where(eq(schema.polls.id, String(input.pollId || "")))
+        .limit(1)
+        .for("update");
+      const poll = pollRows[0];
+      if (!poll) throw new PollError("This poll does not exist.", 404);
+      const status = asStatus(poll.status);
+      if (status === "settled") throw new PollError("A settled poll cannot be voided.", 409);
+      if (status === "void") throw new PollError("This poll is already void.", 409);
 
-    const openPositions = await tx
-      .select()
-      .from(schema.pollPositions)
-      .where(and(
-        eq(schema.pollPositions.pollId, poll.id),
-        eq(schema.pollPositions.status, "open")
-      ))
-      .for("update");
+      const openPositions = await tx
+        .select()
+        .from(schema.pollPositions)
+        .where(and(eq(schema.pollPositions.pollId, poll.id), eq(schema.pollPositions.status, "open")))
+        .for("update");
 
-    const refundByUser = new Map<string, number>();
-    for (const position of openPositions) {
-      const stake = Number(position.stake || 0);
-      refundByUser.set(position.userId, (refundByUser.get(position.userId) || 0) + stake);
-    }
+      const refundByUser = new Map<string, number>();
+      for (const position of openPositions) {
+        const stake = Number(position.stake || 0);
+        refundByUser.set(position.userId, (refundByUser.get(position.userId) || 0) + stake);
+      }
 
-    const voidedAt = nowIso();
-    for (const position of openPositions) {
+      const voidedAt = nowIso();
+      for (const position of openPositions) {
+        await tx
+          .update(schema.pollPositions)
+          .set({ status: "refunded", payout: 0, settledAt: voidedAt })
+          .where(eq(schema.pollPositions.id, position.id));
+      }
+
+      for (const [phone, refund] of refundByUser) {
+        if (refund <= 0) continue;
+        await tx
+          .update(schema.users)
+          .set({
+            points: sql`${schema.users.points} + ${refund}`,
+            stakedTotal: sql`GREATEST(${schema.users.stakedTotal} - ${refund}, 0)`
+          })
+          .where(eq(schema.users.phone, phone));
+        await tx.insert(schema.transactions).values({
+          id: `PRF-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
+          userId: phone,
+          type: "poll_refund",
+          amount: refund,
+          currency: "UGX",
+          status: "SUCCESSFUL",
+          mode: "poll",
+          metadata: { pollId: poll.id, reason },
+          timestamp: voidedAt
+        });
+      }
+
+      // Zero the pools so a voided poll cannot be read as if it still held money.
       await tx
-        .update(schema.pollPositions)
-        .set({ status: "refunded", payout: 0, settledAt: voidedAt })
-        .where(eq(schema.pollPositions.id, position.id));
-    }
+        .update(schema.pollOutcomes)
+        .set({ poolAmount: 0, stakeCount: 0 })
+        .where(eq(schema.pollOutcomes.pollId, poll.id));
 
-    for (const [phone, refund] of refundByUser) {
-      if (refund <= 0) continue;
       await tx
-        .update(schema.users)
+        .update(schema.pollResolutions)
+        .set({ status: "cancelled", cancelledAt: voidedAt, updatedAt: voidedAt })
+        .where(
+          and(
+            eq(schema.pollResolutions.pollId, poll.id),
+            inArray(schema.pollResolutions.status, ["proposed", "confirmed", "challenged"])
+          )
+        );
+
+      await tx
+        .update(schema.polls)
         .set({
-          rechargeBalance: sql`${schema.users.rechargeBalance} + ${refund}`,
-          stakedTotal: sql`GREATEST(${schema.users.stakedTotal} - ${refund}, 0)`
+          status: "void",
+          voidReason: reason,
+          resolvedAt: voidedAt,
+          escrowTotal: 0,
+          updatedAt: voidedAt
         })
-        .where(eq(schema.users.phone, phone));
-      await tx.insert(schema.transactions).values({
-        id: `PRF-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
-        userId: phone,
-        type: "poll_refund",
-        amount: refund,
-        currency: "UGX",
-        status: "SUCCESSFUL",
-        mode: "poll",
-        metadata: { pollId: poll.id, reason },
-        timestamp: voidedAt
-      });
-    }
-
-    // Zero the pools so a voided poll cannot be read as if it still held money.
-    await tx
-      .update(schema.pollOutcomes)
-      .set({ poolAmount: 0, stakeCount: 0 })
-      .where(eq(schema.pollOutcomes.pollId, poll.id));
-
-    await tx
-      .update(schema.polls)
-      .set({
-        status: "void",
-        voidReason: reason,
-        resolvedAt: voidedAt,
-        escrowTotal: 0,
-        updatedAt: voidedAt
-      })
-      .where(eq(schema.polls.id, poll.id));
-  }));
+        .where(eq(schema.polls.id, poll.id));
+    })
+  );
 
   const snapshot = await getPollSnapshot(input.pollId);
   if (!snapshot) throw new PollError("The poll was voided, but it could not be reloaded.", 500);
@@ -1166,10 +1636,7 @@ export async function getPollLedger(identifier: string): Promise<{
   const snapshot = await getPollSnapshot(poll.id);
   if (!snapshot) return null;
 
-  const positions = await db
-    .select()
-    .from(schema.pollPositions)
-    .where(eq(schema.pollPositions.pollId, poll.id));
+  const positions = await db.select().from(schema.pollPositions).where(eq(schema.pollPositions.pollId, poll.id));
 
   const positionCounts: Record<string, number> = {};
   let openStake = 0;
@@ -1193,15 +1660,139 @@ export async function getPollLedger(identifier: string): Promise<{
   };
 }
 
+export interface PollBookPosition {
+  /** Masked account id — enough to tell voters apart, not enough to identify them. */
+  user: string;
+  side: string;
+  stake: number;
+  status: string;
+  payout: number;
+}
+
+export interface PollBook {
+  id: string;
+  question: string;
+  status: string;
+  poolTotal: number;
+  yesPool: number;
+  noPool: number;
+  rakeBps: number;
+  rakeCollected: number;
+  voters: number;
+  positions: PollBookPosition[];
+}
+
+export interface PollBooks {
+  summary: {
+    /** Rake kept on settled staked polls — the system's revenue. */
+    rakeCollected: number;
+    /** Stakes still held in open/closed pools. */
+    openEscrow: number;
+    /** Winnings already paid out. */
+    paidOut: number;
+    voters: number;
+    openPositions: number;
+    settledPolls: number;
+  };
+  polls: PollBook[];
+}
+
+function maskAccount(id: string): string {
+  const value = String(id || "");
+  if (value.length <= 5) return value;
+  return `${value.slice(0, 4)}•••${value.slice(-2)}`;
+}
+
+/**
+ * The books: what the system earned, what is still at risk, and who staked
+ * what. Read-only, admin-only; free polls never touch money and stay out.
+ */
+export async function getPollBooks(): Promise<PollBooks> {
+  const db = requirePollDb();
+  const polls = await db
+    .select()
+    .from(schema.polls)
+    .where(eq(schema.polls.mode, "staked"))
+    .orderBy(desc(schema.polls.createdAt))
+    .limit(100);
+
+  if (polls.length === 0) {
+    return {
+      summary: { rakeCollected: 0, openEscrow: 0, paidOut: 0, voters: 0, openPositions: 0, settledPolls: 0 },
+      polls: []
+    };
+  }
+
+  const positions = await db
+    .select()
+    .from(schema.pollPositions)
+    .where(
+      inArray(
+        schema.pollPositions.pollId,
+        polls.map((poll) => poll.id)
+      )
+    );
+
+  const byPoll = new Map<string, typeof positions>();
+  for (const position of positions) {
+    const list = byPoll.get(position.pollId) || [];
+    list.push(position);
+    byPoll.set(position.pollId, list);
+  }
+
+  const summary = { rakeCollected: 0, openEscrow: 0, paidOut: 0, voters: 0, openPositions: 0, settledPolls: 0 };
+  const voterSet = new Set<string>();
+
+  const books = polls.map((poll) => {
+    const list = (byPoll.get(poll.id) || []).slice().sort((a, b) => Number(b.stake) - Number(a.stake));
+    const yesPool = list
+      .filter((position) => String(position.outcomeKey) === "yes")
+      .reduce((sum, position) => sum + Number(position.stake || 0), 0);
+    const poolTotal = list.reduce((sum, position) => sum + Number(position.stake || 0), 0);
+
+    for (const position of list) {
+      voterSet.add(position.userId);
+      if (String(position.status) === "open") {
+        summary.openEscrow += Number(position.stake || 0);
+        summary.openPositions += 1;
+      }
+      if (String(position.status) === "won") summary.paidOut += Number(position.payout || 0);
+    }
+    if (String(poll.status) === "settled") {
+      summary.rakeCollected += Number(poll.rakeCollected || 0);
+      summary.settledPolls += 1;
+    }
+
+    return {
+      id: poll.id,
+      question: poll.question,
+      status: poll.status,
+      poolTotal,
+      yesPool,
+      noPool: poolTotal - yesPool,
+      rakeBps: clampRakeBps(poll.rakeBps),
+      rakeCollected: Number(poll.rakeCollected || 0),
+      voters: new Set(list.map((position) => position.userId)).size,
+      positions: list.map((position) => ({
+        user: maskAccount(position.userId),
+        side: String(position.outcomeKey) === "yes" ? "yes" : "no",
+        stake: Number(position.stake || 0),
+        status: String(position.status),
+        payout: Number(position.payout || 0)
+      }))
+    } satisfies PollBook;
+  });
+
+  summary.voters = voterSet.size;
+  return { summary, polls: books };
+}
+
 export async function getPollExposure(): Promise<PollExposure[]> {
   const db = requirePollDb();
   const rows = await db
     .select()
     .from(schema.polls)
-    .where(and(
-      eq(schema.polls.mode, "staked"),
-      inArray(schema.polls.status, ["open", "closed"])
-    ))
+    .where(and(eq(schema.polls.mode, "staked"), inArray(schema.polls.status, ["open", "closed"])))
     .orderBy(desc(schema.polls.escrowTotal))
     .limit(50);
 
@@ -1210,10 +1801,15 @@ export async function getPollExposure(): Promise<PollExposure[]> {
   const positions = await db
     .select()
     .from(schema.pollPositions)
-    .where(and(
-      inArray(schema.pollPositions.pollId, rows.map((poll) => poll.id)),
-      eq(schema.pollPositions.status, "open")
-    ));
+    .where(
+      and(
+        inArray(
+          schema.pollPositions.pollId,
+          rows.map((poll) => poll.id)
+        ),
+        eq(schema.pollPositions.status, "open")
+      )
+    );
 
   const byPoll = new Map<string, PositionRow[]>();
   for (const position of positions) {
@@ -1248,4 +1844,3 @@ export async function getPollExposure(): Promise<PollExposure[]> {
     } satisfies PollExposure;
   });
 }
-

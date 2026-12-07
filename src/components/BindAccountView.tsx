@@ -4,11 +4,10 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Phone, Wallet, CheckCircle2, Mail } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { UserProfile } from "../types";
-import CurrencyFlagSelect from "./CurrencyFlagSelect";
 
 interface BindAccountViewProps {
   userProfile: UserProfile;
@@ -22,7 +21,7 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
   const [usdtAddress, setUsdtAddress] = useState(userProfile.usdtAddress || "");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [withdrawalPhone, setWithdrawalPhone] = useState(userProfile.phone || "");
+
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [successUpdate, setSuccessUpdate] = useState(false);
   // Email is editable and is what a password reset code is delivered to.
@@ -38,17 +37,18 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
     setUsername(userProfile.username || "");
     setOperator((userProfile.operator as "MTN" | "Airtel") || "MTN");
     setUsdtAddress(userProfile.usdtAddress || "");
-    setWithdrawalPhone(userProfile.phone || "");
     setEmail(userProfile.email || "");
   }, [userProfile]);
 
-  useEffect(() => () => {
-    if (backTimer.current) window.clearTimeout(backTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (backTimer.current) window.clearTimeout(backTimer.current);
+    },
+    []
+  );
 
   const emailIsVerified =
-    Boolean(userProfile.emailVerifiedAt) &&
-    (userProfile.email || "").toLowerCase() === email.trim().toLowerCase();
+    Boolean(userProfile.emailVerifiedAt) && (userProfile.email || "").toLowerCase() === email.trim().toLowerCase();
 
   // Step one: ask the server to mail a code to whatever is in the field. The
   // endpoint refuses an address that belongs to another account.
@@ -115,11 +115,6 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
       return;
     }
 
-    if (!/^\d{9,10}$/.test(withdrawalPhone)) {
-      toast.error("Withdrawal phone number must be 9 or 10 digits.");
-      return;
-    }
-
     setIsSavingProfile(true);
     try {
       const res = await fetch("/api/auth/profile", {
@@ -129,7 +124,6 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
           phone: userProfile.phone,
           username,
           operator,
-          customPhone: withdrawalPhone,
           usdtAddress,
           email,
           newPassword: newPassword || undefined
@@ -161,54 +155,38 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
   };
 
   return (
-    <div className="bg-[var(--theme-card-bg)]/40 backdrop-blur-[20px] backdrop-saturate-[180%] border border-white/10 rounded-[24px] p-4 text-[var(--theme-text)] space-y-5 pb-16">
-      <button onClick={onBack} className="flex items-center gap-2 text-xs font-extrabold opacity-70 hover:opacity-100 py-1.5 px-3 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] shadow-sm cursor-pointer">
-        <ArrowLeft className="w-3.5 h-3.5 text-[var(--theme-primary)]" /> Profile
-      </button>
-
+    <div className="p-1 text-[var(--theme-text)] space-y-5 pb-16">
       <div className="space-y-0.5">
-        <h4 className="font-display font-black text-base text-[var(--theme-text)] uppercase tracking-tight">Update Account Info</h4>
-        <p className="text-[12px] font-sans text-[var(--theme-text)] opacity-60">Configure your billing details & security</p>
+        <h4 className="font-display font-black text-base text-[var(--theme-text)] uppercase tracking-tight">
+          Update Account Info
+        </h4>
       </div>
 
       <form onSubmit={handleSaveProfile} className="space-y-4">
         <div className="space-y-1">
-          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">Username / Invite Code</label>
-          <input
-            type="text"
-            required
-            value={username}
-            disabled
-            readOnly
-            className="w-full px-4 py-2.5 input-frosted bg-[var(--theme-bg)]/40 border border-[var(--theme-card-border)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans font-medium opacity-60 cursor-not-allowed select-text"
-            aria-describedby="username-invite-note"
-          />
-          <p id="username-invite-note" className="text-[11px] text-[var(--theme-text)] opacity-50">
-            This is your permanent username and invite code.
-          </p>
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">Phone Number</label>
+          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">
+            Username / Invite Code
+          </label>
           <div className="relative">
-            <Phone className="w-3.5 h-3.5 text-[var(--theme-text)] opacity-50 absolute left-3 top-3.5" />
+            <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-sans text-xs font-bold text-[var(--theme-text)] opacity-40">
+              #
+            </span>
             <input
-              type="tel"
+              type="text"
               required
-              autoComplete="tel"
-              value={withdrawalPhone}
-              disabled={true} readOnly
-              onChange={(e) => setWithdrawalPhone(e.target.value)}
-              className="w-full pl-9 pr-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans opacity-70 select-text"
-              placeholder="+25677..."
+              value={username}
+              disabled
+              readOnly
+              className="w-full pl-8 pr-4 py-2.5 input-frosted bg-[var(--theme-bg)]/40 border border-[var(--theme-card-border)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans font-medium opacity-60 cursor-not-allowed select-text"
             />
           </div>
         </div>
 
         <div className="space-y-1">
-          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">Email Address</label>
+          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">
+            Email Address
+          </label>
           <div className="relative">
-            <Mail className="w-3.5 h-3.5 text-[var(--theme-text)] opacity-50 absolute left-3 top-3.5" />
             <input
               type="email"
               inputMode="email"
@@ -219,7 +197,7 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
                 setVerifySent(false);
                 setVerifyCode("");
               }}
-              className="w-full pl-9 pr-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans transition-colors select-text"
+              className="w-full px-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans transition-colors select-text"
               placeholder="you@example.com"
             />
           </div>
@@ -235,8 +213,9 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
             )}
           </p>
 
-          {!emailIsVerified && email.trim() && (
-            verifySent ? (
+          {!emailIsVerified &&
+            email.trim() &&
+            (verifySent ? (
               <div className="flex items-center gap-2 pt-1">
                 <input
                   type="text"
@@ -249,7 +228,14 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
                   aria-label="Verification code"
                   className="min-w-0 flex-1 px-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans tabular-nums tracking-[0.2em]"
                 />
-                <Button variant="primary" size="sm" type="button" loading={verifyBusy} disabled={verifyBusy} onClick={() => void confirmEmailCode()}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  type="button"
+                  loading={verifyBusy}
+                  disabled={verifyBusy}
+                  onClick={() => void confirmEmailCode()}
+                >
                   Verify
                 </Button>
               </div>
@@ -262,37 +248,29 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
               >
                 Send verification code
               </button>
-            )
-          )}
+            ))}
         </div>
 
         <div className="space-y-1">
-          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">USDT Wallet Address (Optional)</label>
+          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">
+            USDT Wallet Address (Optional)
+          </label>
           <div className="relative">
-            <Wallet className="w-3.5 h-3.5 text-[var(--theme-text)] opacity-50 absolute left-3 top-3.5" />
             <input
               type="text"
               autoComplete="off"
               value={usdtAddress}
               onChange={(e) => setUsdtAddress(e.target.value)}
-              className="w-full pl-9 pr-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans transition-colors select-text"
+              className="w-full px-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] text-[var(--theme-text)] text-xs rounded-[var(--theme-radius)] outline-none font-sans transition-colors select-text"
               placeholder="T..."
             />
           </div>
         </div>
 
-        {/* Display currency: the same flag control as the home card, so there is
-            one way to change it rather than two. Uganda is the only market the
-            product settles in locally, so it is the only one that can switch. */}
-        <div className="space-y-1.5 pt-2 border-t border-[var(--theme-card-border)]">
-          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">Display Currency</label>
-          <div className="flex items-center justify-between gap-3">
-            <CurrencyFlagSelect size="md" />
-          </div>
-        </div>
-
         <div className="space-y-1 pt-2 border-t border-[var(--theme-card-border)]">
-          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">Update Password (Optional)</label>
+          <label className="text-[12px] font-sans uppercase text-[var(--theme-text)] opacity-70 font-bold block">
+            Update Password (Optional)
+          </label>
           <input
             type="password"
             autoComplete="new-password"
@@ -320,19 +298,19 @@ export default function BindAccountView({ userProfile, onProfileUpdate, onBack }
         {successUpdate && (
           <div className="text-center text-[11px] text-emerald-400 font-sans py-1 flex items-center justify-center gap-1">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>✓ System settings saved offline!</span>
+            <span>✓ Account settings saved.</span>
           </div>
         )}
 
         <Button
-          variant="primary"
+          variant="secondary"
           size="sm"
           type="submit"
           loading={isSavingProfile}
           disabled={isSavingProfile}
-          className="w-full"
+          className="w-full border border-[var(--theme-primary)]/40 bg-transparent text-[var(--theme-primary)]"
         >
-          Save Account Data
+          Save
         </Button>
       </form>
     </div>

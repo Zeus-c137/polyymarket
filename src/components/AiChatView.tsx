@@ -5,12 +5,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
-import { UserProfile, SubscribedNode } from "../types";
+import { UserProfile } from "../types";
 
 interface AiChatViewProps {
   userProfile: UserProfile;
-  activeNodes: SubscribedNode[];
   siteConfig?: any;
   onThinkingChange?: (thinking: boolean) => void;
 }
@@ -33,7 +31,7 @@ function loadStoredChats(phone: string): Array<{ sender: "user" | "advisor"; tex
   }
 }
 
-export default function AiChatView({ userProfile, activeNodes, siteConfig, onThinkingChange }: AiChatViewProps) {
+export default function AiChatView({ userProfile, siteConfig, onThinkingChange }: AiChatViewProps) {
   const [advisorMessages, setAdvisorMessages] = useState<Array<{ sender: "user" | "advisor"; text: string }>>(() =>
     loadStoredChats(userProfile.phone)
   );
@@ -47,7 +45,9 @@ export default function AiChatView({ userProfile, activeNodes, siteConfig, onThi
       <React.Fragment key={li}>
         {line.split(/(\*\*[^*]+\*\*)/g).map((part, pi) =>
           part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
-            <strong key={pi} className="font-black">{part.slice(2, -2)}</strong>
+            <strong key={pi} className="font-black">
+              {part.slice(2, -2)}
+            </strong>
           ) : (
             <React.Fragment key={pi}>{part}</React.Fragment>
           )
@@ -75,7 +75,7 @@ export default function AiChatView({ userProfile, activeNodes, siteConfig, onThi
   }, [isAskingAdvisor, streamedReply, onThinkingChange]);
 
   useEffect(() => {
-    setAdvisorMessages(prev => {
+    setAdvisorMessages((prev) => {
       if (prev.length > 0) return prev;
       return [
         {
@@ -101,14 +101,11 @@ export default function AiChatView({ userProfile, activeNodes, siteConfig, onThi
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: [...advisorMessages, { sender: "user", text: userText }]
-            .slice(-MAX_CONTEXT_MESSAGES)
-            .map((m) => ({
-              sender: m.sender,
-              text: m.text
-            })),
-          userProfile,
-          activeSubscriptions: activeNodes
+          messages: [...advisorMessages, { sender: "user", text: userText }].slice(-MAX_CONTEXT_MESSAGES).map((m) => ({
+            sender: m.sender,
+            text: m.text
+          })),
+          userProfile
         })
       });
 
@@ -155,7 +152,12 @@ export default function AiChatView({ userProfile, activeNodes, siteConfig, onThi
           <div className="shrink-0 my-auto">
             <div className="overflow-x-auto scrollbar-none snap-x snap-mandatory -mx-4 px-4">
               <div className="flex gap-2 w-max mx-auto">
-                {["How do daily earnings work?", "How do I deposit?", "How do I withdraw?", "What is the referral bonus?"].map((q, idx) => (
+                {[
+                  "How do daily earnings work?",
+                  "How do I deposit?",
+                  "How do I withdraw?",
+                  "What is the referral bonus?"
+                ].map((q, idx) => (
                   <button
                     key={idx}
                     onClick={() => setAdvisorInput(q)}
@@ -203,7 +205,11 @@ export default function AiChatView({ userProfile, activeNodes, siteConfig, onThi
           <div className="flex items-center gap-2 px-1" aria-live="polite">
             <span className="flex gap-1">
               {[0, 1, 2].map((i) => (
-                <span key={i} className="w-1.5 h-1.5 rounded-full bg-[var(--theme-primary)] animate-bounce" style={{ animationDelay: `${i * 150}ms` }} />
+                <span
+                  key={i}
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--theme-primary)] animate-bounce"
+                  style={{ animationDelay: `${i * 150}ms` }}
+                />
               ))}
             </span>
             <span className="animate-shimmer text-xs font-black tracking-wide">Thinking…</span>
@@ -211,7 +217,10 @@ export default function AiChatView({ userProfile, activeNodes, siteConfig, onThi
         )}
       </div>
 
-      <form onSubmit={handleAskAdvisor} className="flex gap-2 p-3 border-t border-[var(--theme-card-border)] bg-transparent shrink-0">
+      <form
+        onSubmit={handleAskAdvisor}
+        className="flex gap-2 p-3 border-t border-[var(--theme-card-border)] bg-transparent shrink-0"
+      >
         <input
           type="text"
           required

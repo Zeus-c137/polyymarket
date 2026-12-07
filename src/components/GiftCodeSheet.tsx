@@ -71,13 +71,15 @@ export default function GiftCodeSheet({ open, phone, balance, onClose, onRedeeme
       const res = await fetch("/api/user/redeem_gift_code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, code }),
+        body: JSON.stringify({ phone, code })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to redeem gift code.");
 
       const credited = Number(data.amount) || 0;
-      toast.success(`Redeemed ${formatCurrency(credited)}. New balance: ${formatCurrency(Math.max(0, balance) + credited)}`);
+      toast.success(
+        `Redeemed ${formatCurrency(credited)}. New balance: ${formatCurrency(Math.max(0, balance) + credited)}`
+      );
       if (!reduceMotion) {
         try {
           confetti({ particleCount: 150, spread: 85, origin: { y: 0.6 } });
@@ -146,11 +148,14 @@ export default function GiftCodeSheet({ open, phone, balance, onClose, onRedeeme
                 decoding="async"
                 className="h-20 w-20 select-none object-contain drop-shadow-[0_10px_24px_rgba(0,0,0,0.6)]"
               />
-              <h3 id="gift-code-title" className="mt-3 font-display text-[19px] font-black leading-tight tracking-tight">
+              <h3
+                id="gift-code-title"
+                className="mt-3 font-display text-[19px] font-black leading-tight tracking-tight"
+              >
                 Redeem a gift code
               </h3>
               <p className="mt-1.5 text-[12.5px] leading-snug text-white/55">
-                Codes are shared in the community channels. The bonus lands in your withdrawable balance.
+                Codes are shared in the community channels. The bonus lands in your balance.
               </p>
             </div>
 

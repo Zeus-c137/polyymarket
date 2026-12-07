@@ -23,13 +23,14 @@ interface Group {
 export const RADIAL_GROUPS: Group[] = [
   { key: "deposits", label: "Deposits", color: "#A3E635", canon: ["deposit"] },
   { key: "withdrawals", label: "Withdrawals", color: "#FB7185", canon: ["withdrawal"] },
-  { key: "earnings", label: "Trade income", color: "#60A5FA", canon: ["daily_yield"] },
+  { key: "stakes", label: "Poll stakes", color: "#60A5FA", canon: ["poll_stake"] },
+  { key: "payouts", label: "Poll payouts", color: "#34D399", canon: ["poll_payout"] },
+  { key: "refunds", label: "Poll refunds", color: "#FBBF24", canon: ["poll_refund"] },
   { key: "registration", label: "Registration", color: "#FDE047", canon: ["registration_bonus"] },
   { key: "checkin", label: "Daily check-in", color: "#C084FC", canon: ["daily_checkin_bonus"] },
   { key: "invite", label: "Invite bonus", color: "#34D399", canon: ["referral_signup_bonus"] },
   { key: "referral", label: "Referral income", color: "#22D3EE", canon: ["referral_level_income"] },
-  { key: "milestones", label: "Milestones", color: "#F59E0B", canon: ["vip_task"] },
-  { key: "gift", label: "Gift code", color: "#F472B6", canon: ["gift_code"] },
+  { key: "gift", label: "Gift code", color: "#F472B6", canon: ["gift_code"] }
 ];
 
 /** Sum successful ledger rows into the chart's slices. Zero slices are dropped. */
@@ -44,9 +45,7 @@ export function buildRadialSlices(transactions: any[]): RadialSlice[] {
     const canon = canonicalTypeOf(String(tx.type || ""), tx.metadata) as string;
     const group = RADIAL_GROUPS.find((g) => g.canon.includes(canon));
     if (!group) continue;
-    const raw = canon === "withdrawal"
-      ? getWithdrawalDisplayAmounts(tx).payout
-      : Number(tx.amount) || 0;
+    const raw = canon === "withdrawal" ? getWithdrawalDisplayAmounts(tx).payout : Number(tx.amount) || 0;
     if (!Number.isFinite(raw) || raw <= 0) continue;
     sums.set(group.key, (sums.get(group.key) || 0) + raw);
   }
@@ -55,7 +54,7 @@ export function buildRadialSlices(transactions: any[]): RadialSlice[] {
     key: group.key,
     label: group.label,
     color: group.color,
-    value: sums.get(group.key) || 0,
+    value: sums.get(group.key) || 0
   }));
 }
 
@@ -64,13 +63,11 @@ export const FILTER_TO_RADIAL_KEYS: Record<string, string[]> = {
   all: [],
   deposit: ["deposits"],
   withdraw: ["withdrawals"],
-  yield: ["earnings"],
+  polls: ["stakes", "payouts", "refunds"],
   referral: ["invite", "referral"],
   checkin: ["checkin"],
   voucher: ["gift"],
-  vip_task: ["milestones"],
   registration_bonus: ["registration"],
   referral_bonus: ["invite"],
-  referral_level: ["referral"],
-  product: [],
+  referral_level: ["referral"]
 };
