@@ -4,17 +4,14 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { UserProfile, NotificationItem } from "./types";
+import { UserProfile } from "./types";
 import AuthView from "./components/AuthView";
-import DashboardView from "./components/DashboardView";
 import DepositView from "./components/DepositView";
 import WithdrawView from "./components/WithdrawView";
 import ReferralView from "./components/ReferralView";
 import ProfileView from "./components/ProfileView";
 import BindAccountView from "./components/BindAccountView";
-import ChatView from "./components/ChatView";
 import TransactionHistoryView from "./components/TransactionHistoryView";
-import AlertsView from "./components/AlertsView";
 import AdminView from "./components/AdminView";
 import MarketsView from "./components/MarketsView";
 import { BrandLogo } from "./components/BrandLogo";
@@ -27,7 +24,7 @@ import {
   type CurrencyPreference
 } from "./currency";
 
-import { X, Bell, Compass, Layers } from "lucide-react";
+import { Compass, Layers } from "lucide-react";
 
 import AppHeader from "./components/AppHeader";
 import UserAvatar from "./components/UserAvatar";
@@ -237,12 +234,10 @@ export default function App() {
     | "positions"
     | "history"
     | "referral"
-    | "chat"
     | "profile"
     | "account"
     | "deposit"
     | "withdraw"
-    | "alerts"
   >("dashboard");
   const [referralView, setReferralView] = useState<"overview" | "team">("overview");
 
@@ -281,13 +276,6 @@ export default function App() {
     countryCode: userProfile?.countryCode ?? null
   });
 
-  const [userNotifications, setUserNotifications] = useState<NotificationItem[]>([]);
-  // Unread alerts: anything newer than the last time the bell was opened. Kept
-  // out of render so the badge does not re-scan the list on every keystroke.
-  const alertsUnread = useMemo(() => {
-    const lastViewed = Number(localStorage.getItem("lastViewedAlertsTime") || 0);
-    return userNotifications.filter((n) => new Date(n.timestamp).getTime() > lastViewed).length;
-  }, [userNotifications]);
   const [welcomeBonusAmount, setWelcomeBonusAmount] = useState(0);
 
   // Registration bonus handoff: shown once, and only when the register flow
@@ -384,29 +372,15 @@ export default function App() {
     }
   }, [siteConfig]);
 
-  const [previousTab, setPreviousTab] = useState<
-    | "dashboard"
-    | "positions"
-    | "history"
-    | "referral"
-    | "chat"
-    | "profile"
-    | "account"
-    | "deposit"
-    | "withdraw"
-    | "alerts"
-  >("dashboard");
-
-  useEffect(() => {
-    if (activeTab !== "alerts") {
-      setPreviousTab(activeTab as any);
-    }
-  }, [activeTab]);
-
-  const [chatRoomDefault, setChatRoomDefault] = useState<"shared" | "admin" | "ai">("shared");
   // The Markets tab has two surfaces: open polls and this account's positions.
   // The dock's Positions item opens positions; the Markets item opens the list.
   const [marketsView, setMarketsView] = useState<"markets" | "positions">("markets");
+  // Both surfaces share one state: switching the inner view must move the dock
+  // (and therefore the tab) with it, or the content changes under the wrong tab.
+  const showMarketsView = (next: "markets" | "positions") => {
+    setMarketsView(next);
+    setActiveTab(next === "positions" ? "positions" : "dashboard");
+  };
   // One privacy switch: the header's eye hides the balance and the identity
   // under the avatar on the profile page.
   const [privacyHidden, setPrivacyHidden] = useState(false);
@@ -416,7 +390,10 @@ export default function App() {
   const resetUserScopedState = () => {
     if (abortRef.current) abortRef.current.abort();
     setUserProfile(null);
-    setUserNotifications([]);
+    // Also reset the Markets/Positions surface: it outlives the account, and a
+    // leftover "positions" would open the positions page under the Markets tab
+    // for the next sign-in.
+    setMarketsView("markets");
     setActiveTab("dashboard");
   };
 
@@ -481,10 +458,6 @@ export default function App() {
   const _abortSignal = useAbortSignal();
   void _abortSignal;
 
-  const applyUserDataResults = useCallback((results: Record<string, unknown>) => {
-    if (results.notifs !== undefined) setUserNotifications(results.notifs as NotificationItem[]);
-  }, []);
-
   const fetchUserData = useCallback(
     async (phone: string) => {
       if (abortRef.current) abortRef.current.abort();
@@ -493,19 +466,18 @@ export default function App() {
       const signal = ctrl.signal;
       if (document.hidden) return;
       try {
-        // The profile and alert reads are checked for 401 explicitly. The server
-        // session can expire, or be revoked from another tab, while this tab
-        // stays open; a thrown Error carries no status to branch on, so without
-        // this the app keeps polling a dead cookie every minute and the user is
-        // only signed out whenever they finally tap something.
-        const [notifsRes, profileRes, siteRes] = await Promise.all([
-          fetchJsonSafe<NotificationItem[]>(`/api/profile/notifications/${phone}`, signal),
+        // The profile read is checked for 401 explicitly. The server session can
+        // expire, or be revoked from another tab, while this tab stays open; a
+        // thrown Error carries no status to branch on, so without this the app
+        // keeps polling a dead cookie every minute and the user is only signed
+        // out whenever they finally tap something.
+        const [profileRes, siteRes] = await Promise.all([
           fetchJsonSafe<UserProfile>(`/api/profile/${phone}`, signal),
           fetchJsonSafe<unknown>("/api/config/site", signal)
         ]);
         if (signal.aborted) return;
 
-        if (profileRes.status === 401 || notifsRes.status === 401) {
+        if (profileRes.status === 401) {
           resetUserScopedState();
           toast.info("Your session has expired. Please sign in again.");
           return;
@@ -513,10 +485,6 @@ export default function App() {
 
         // A single failing endpoint must not blank the others: previously one
         // rejection discarded every result from that cycle.
-        const results: Record<string, unknown> = {};
-        if (notifsRes.ok) results.notifs = notifsRes.data;
-        applyUserDataResults(results);
-
         if (profileRes.ok && profileRes.data) setUserProfile(profileRes.data as UserProfile);
         if (siteRes.ok && siteRes.data && !(siteRes.data as { error?: unknown }).error) setSiteConfig(siteRes.data);
       } catch (e: unknown) {
@@ -524,7 +492,7 @@ export default function App() {
         console.error("Failed to sync backend endpoints:", e);
       }
     },
-    [applyUserDataResults]
+    []
   );
 
   useEffect(() => {
@@ -606,7 +574,7 @@ export default function App() {
 
   return (
     <CurrencyProvider value={currencyValue}>
-      <ThemeProvider siteConfig={themeSeed}>
+      <ThemeProvider siteConfig={themeSeed} adminPreview={isAdminRoute}>
         {!isMainApp ? (
           renderContent()
         ) : (
@@ -630,17 +598,11 @@ export default function App() {
                 formatCurrency={currencyValue.formatCurrency}
                 currency={currencyValue.currency}
                 exchangeRate={currencyValue.exchangeRate}
-                alertsUnread={alertsUnread}
                 streak={userProfile.checkinStreak || 0}
                 balanceHidden={privacyHidden}
                 onToggleBalanceHidden={() => setPrivacyHidden((current) => !current)}
                 onOpenDeposit={() => setActiveTab("deposit")}
                 onOpenStreaks={() => setStreakSheetOpen(true)}
-                onOpenAlerts={() => {
-                  localStorage.setItem("lastViewedAlertsTime", Date.now().toString());
-                  setPreviousTab(activeTab as any);
-                  setActiveTab("alerts");
-                }}
               />
 
               {/* Main interactive tabs content view block */}
@@ -649,26 +611,9 @@ export default function App() {
                 style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
               >
                 <AnimatePresence mode="wait" initial={false}>
-                  {(activeTab === "dashboard" || (activeTab === "alerts" && previousTab === "dashboard")) && (
+                  {(activeTab === "dashboard" || activeTab === "positions") && (
                     <motion.div
-                      key="dash"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.12 }}
-                      className="w-full flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-1.5 sm:px-2 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    >
-                      <DashboardView
-                        profile={userProfile}
-                        siteConfig={siteConfig}
-                        onNavigateToDeposit={() => setActiveTab("deposit")}
-                      />
-                    </motion.div>
-                  )}
-
-                  {(activeTab === "positions" || (activeTab === "alerts" && previousTab === "positions")) && (
-                    <motion.div
-                      key="cat"
+                      key="markets"
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
@@ -679,7 +624,7 @@ export default function App() {
                         userProfile={userProfile}
                         siteConfig={siteConfig}
                         initialView={marketsView}
-                        onViewChange={setMarketsView}
+                        onViewChange={showMarketsView}
                         onNavigateToDeposit={() => setActiveTab("deposit")}
                         onBalanceChange={(balance) =>
                           setUserProfile((prev) => (prev ? { ...prev, points: balance } : prev))
@@ -688,7 +633,7 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {(activeTab === "history" || (activeTab === "alerts" && previousTab === "history")) && (
+                  {activeTab === "history" && (
                     <motion.div
                       key="hist"
                       initial={{ opacity: 0 }}
@@ -706,7 +651,7 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {(activeTab === "deposit" || (activeTab === "alerts" && previousTab === "deposit")) && (
+                  {activeTab === "deposit" && (
                     <motion.div
                       key="dep"
                       initial={{ opacity: 0 }}
@@ -724,7 +669,7 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {(activeTab === "withdraw" || (activeTab === "alerts" && previousTab === "withdraw")) && (
+                  {activeTab === "withdraw" && (
                     <motion.div
                       key="wit"
                       initial={{ opacity: 0 }}
@@ -742,7 +687,7 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {(activeTab === "referral" || (activeTab === "alerts" && previousTab === "referral")) && (
+                  {activeTab === "referral" && (
                     <motion.div
                       key="ref"
                       initial={{ opacity: 0 }}
@@ -760,26 +705,7 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {(activeTab === "chat" || (activeTab === "alerts" && previousTab === "chat")) && (
-                    <motion.div
-                      key="chat"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.12 }}
-                      className="w-full flex-1 flex flex-col min-h-0 h-full overflow-hidden"
-                    >
-                      <ChatView
-                        userProfile={userProfile}
-                        initialRoom={chatRoomDefault}
-                        canUpload={userProfile.phone === siteConfig?.adminPhone}
-                        brandName={siteConfig?.brandName}
-                        siteConfig={siteConfig}
-                      />
-                    </motion.div>
-                  )}
-
-                  {(activeTab === "account" || (activeTab === "alerts" && previousTab === "account")) && (
+                  {activeTab === "account" && (
                     <motion.div
                       key="account"
                       initial={{ opacity: 0 }}
@@ -796,7 +722,7 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {(activeTab === "profile" || (activeTab === "alerts" && previousTab === "profile")) && (
+                  {activeTab === "profile" && (
                     <motion.div
                       key="prof"
                       initial={{ opacity: 0 }}
@@ -812,7 +738,7 @@ export default function App() {
                         onProfileUpdate={handleProfileChange}
                         onNavigateToDeposit={() => setActiveTab("deposit")}
                         onNavigateToWithdraw={() => setActiveTab("withdraw")}
-                        onNavigate={(tab, room) => {
+                        onNavigate={(tab) => {
                           if (tab === "streaks") {
                             setStreakSheetOpen(true);
                             return;
@@ -820,12 +746,7 @@ export default function App() {
                           if (tab === "referral") {
                             setReferralView("overview");
                           }
-                          if (room) {
-                            setChatRoomDefault(room);
-                          } else {
-                            setChatRoomDefault("shared");
-                          }
-                          setActiveTab(tab as any);
+                          setActiveTab(tab);
                         }}
                         onLogout={handleLogout}
                       />
@@ -834,72 +755,22 @@ export default function App() {
                 </AnimatePresence>
               </main>
 
-              {/* Alerts Bottom Sheet Overlay */}
-              <AnimatePresence>
-                {activeTab === "alerts" && (
-                  <div className="absolute inset-0 z-50 flex flex-col justify-end overflow-hidden">
-                    {/* Blur Backdrop */}
-                    <motion.div
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 0.65 }}
-                      exit={{ opacity: 0 }}
-                      onClick={() => setActiveTab(previousTab)}
-                      className="absolute inset-0 bg-black/70 backdrop-blur-xs cursor-pointer"
-                    />
-                    {/* The Bottom Sheet Body */}
-                    <motion.div
-                      initial={{ y: "100%" }}
-                      animate={{ y: 0 }}
-                      exit={{ y: "100%" }}
-                      transition={{ type: "spring", damping: 25, stiffness: 220 }}
-                      className="relative w-full h-[96vh] max-h-[96vh] bg-[var(--theme-card-bg)]/40 backdrop-blur-[20px] backdrop-saturate-[180%] border border-white/10 rounded-t-[var(--theme-radius)] flex flex-col overflow-hidden z-10 shadow-2xl"
-                    >
-                      {/* Drag Handle + Close */}
-                      <div className="flex items-center justify-center relative py-3 shrink-0">
-                        <div className="w-10 h-1.5 bg-[var(--theme-card-border)] rounded-full" />
-                        <button
-                          onClick={() => setActiveTab(previousTab)}
-                          className="absolute right-4 p-1.5 rounded-full btn-3d-secondary border border-[var(--theme-card-border)] text-[var(--theme-text)] cursor-pointer focus:outline-none"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="flex-1 overflow-y-auto scrollbar-none pb-6">
-                        <AlertsView
-                          profile={userProfile!}
-                          siteConfig={siteConfig}
-                          initialNotifications={userNotifications}
-                          onBack={() => setActiveTab(previousTab)}
-                          onNotificationsChange={setUserNotifications}
-                        />
-                      </div>
-                    </motion.div>
-                  </div>
-                )}
-              </AnimatePresence>
-
               {/* Bottom Tab Bar — compact dock. Labels drop the uppercase/black treatment
           (too heavy at 10px) and the active dot becomes a short bar. */}
               <div className="w-full px-4 pt-0 pb-[calc(0.25rem+env(safe-area-inset-bottom))] bg-[var(--theme-bg)] shrink-0 z-40 select-none">
                 <nav className="w-full max-w-xl mx-auto bg-[var(--theme-bg)] px-1.5 py-1 grid grid-cols-3 items-end">
                   <NavItem
                     label="Markets"
-                    active={activeTab === "dashboard" || (activeTab === "positions" && marketsView === "markets")}
-                    onClick={() => {
-                      setMarketsView("markets");
-                      setActiveTab("dashboard");
-                    }}
+                    active={activeTab === "dashboard"}
+                    onClick={() => showMarketsView("markets")}
                     icon={<Compass className="h-[22px] w-[22px]" />}
                     activeIcon={<Compass className="h-[22px] w-[22px]" />}
                   />
 
                   <NavItem
                     label="Positions"
-                    active={activeTab === "positions" && marketsView === "positions"}
-                    onClick={() => {
-                      setMarketsView("positions");
-                      setActiveTab("positions");
-                    }}
+                    active={activeTab === "positions"}
+                    onClick={() => showMarketsView("positions")}
                     icon={<Layers className="h-[22px] w-[22px]" />}
                     activeIcon={<Layers className="h-[22px] w-[22px]" />}
                   />

@@ -4,13 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { ImagePlus, Loader2, Save, Upload, X } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { Input } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { toast } from "sonner";
 import { navigatePoll, pollsNav } from "./nav";
-import Breadcrumbs from "./Breadcrumbs";
+import { normalizePollCategories, type PollCategory } from "../../../utils/pollCategories";
 import {
   fetchPolls,
   formatLocalInput,
@@ -26,6 +27,7 @@ function emptyDraft(): PollDraft {
     question: "",
     description: "",
     category: "General",
+    subcategory: "",
     mode: "free",
     image: "",
     closesAt: formatLocalInput(new Date(Date.now() + 6 * 60 * 60 * 1000)),
@@ -33,7 +35,15 @@ function emptyDraft(): PollDraft {
     rakeBps: 300,
     perUserCap: 0,
     rulesText: "",
-    resolutionSourceUrl: ""
+    resolutionSourceUrl: "",
+    yesDescription: "",
+    noDescription: "",
+    yesShortLabel: "",
+    noShortLabel: "",
+    yesColor: "",
+    noColor: "",
+    yesIconUrl: "",
+    noIconUrl: ""
   };
 }
 
@@ -43,10 +53,28 @@ function update<K extends keyof PollDraft>(draft: PollDraft, key: K, value: Poll
 
 export default function AdminPollEditor({ pollId }: { pollId: string | null }) {
   const [draft, setDraft] = useState<PollDraft | null>(null);
+  const [pollCategories, setPollCategories] = useState<PollCategory[]>([]);
   const [loading, setLoading] = useState(Boolean(pollId));
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+
+  // The admin category list is the source of truth for the dropdown; without
+  // this the form only ever offered the draft's own category.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/config/site")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const list = normalizePollCategories(data?.pollCategories);
+        setPollCategories(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,24 +102,26 @@ export default function AdminPollEditor({ pollId }: { pollId: string | null }) {
     };
   }, [pollId]);
 
-  const categories = useMemo(() => (draft ? [draft.category] : []), [draft?.category]);
+  const categories = useMemo(() => {
+    const list = new Set<string>(["General", ...pollCategories.map((entry) => entry.name)]);
+    if (draft?.category) list.add(draft.category);
+    return Array.from(list);
+  }, [draft?.category, pollCategories]);
+
+  const subcategories = useMemo(
+    () =>
+      pollCategories
+        .find((entry) => entry.name.toLowerCase() === String(draft?.category || "").toLowerCase())
+        ?.children.map((child) => child.name) || [],
+    [pollCategories, draft?.category]
+  );
 
   const patch = <K extends keyof PollDraft>(key: K, value: PollDraft[K]) => {
     setDraft((current) => (current ? update(current, key, value) : current));
   };
 
-  const onFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || uploading) return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      toast.error("Only PNG, JPG or WebP images are allowed.");
-      return;
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      toast.error("Image must be smaller than 4 MB.");
-      return;
-    }
+  const uploadFile = async (file: File) => {
+    if (uploading) return;
     setUploading(true);
     try {
       const url = await uploadPollImage(file);
@@ -159,7 +189,6 @@ export default function AdminPollEditor({ pollId }: { pollId: string | null }) {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      <Breadcrumbs items={[{ label: "Polls", href: pollsNav.list }, { label: pollId ? "Edit poll" : "New poll" }]} />
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <div>
@@ -199,12 +228,18 @@ export default function AdminPollEditor({ pollId }: { pollId: string | null }) {
 
           <Field name="category">
             <FieldLabel>Category</FieldLabel>
-            <Select value={draft.category} onValueChange={(value) => patch("category", value)}>
+            <Select
+              value={draft.category}
+              onValueChange={(value) => {
+                patch("category", value);
+                patch("subcategory", "");
+              }}
+            >
               <SelectTrigger className="h-9 w-full rounded-xl border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 px-3 text-xs font-semibold">
                 <SelectValue placeholder="General" />
               </SelectTrigger>
               <SelectContent>
-                {Array.from(new Set(["General", ...categories])).map((option) => (
+                {categories.map((option) => (
                   <SelectItem key={option} value={option}>
                     {option}
                   </SelectItem>
@@ -213,6 +248,122 @@ export default function AdminPollEditor({ pollId }: { pollId: string | null }) {
             </Select>
             <FieldDescription>Shown as a filter pill in the app.</FieldDescription>
           </Field>
+        </div>
+
+        {subcategories.length > 0 && (
+          <Field name="subcategory">
+            <FieldLabel>Subcategory (optional)</FieldLabel>
+            <Select
+              value={draft.subcategory || "__none"}
+              onValueChange={(value) => patch("subcategory", value === "__none" ? "" : value)}
+            >
+              <SelectTrigger className="h-9 w-full rounded-xl border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 px-3 text-xs font-semibold">
+                <SelectValue placeholder="None" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none">None</SelectItem>
+                {subcategories.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>The second-level filter under the category.</FieldDescription>
+          </Field>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field name="yesDescription">
+            <FieldLabel>Yes means…</FieldLabel>
+            <Input
+              value={draft.yesDescription}
+              onValueChange={(value) => patch("yesDescription", value)}
+              placeholder="Short explanation of the Yes side"
+              maxLength={255}
+            />
+            <FieldDescription>Shown inside the Yes option.</FieldDescription>
+          </Field>
+          <Field name="noDescription">
+            <FieldLabel>No means…</FieldLabel>
+            <Input
+              value={draft.noDescription}
+              onValueChange={(value) => patch("noDescription", value)}
+              placeholder="Short explanation of the No side"
+              maxLength={255}
+            />
+            <FieldDescription>Shown inside the No option.</FieldDescription>
+          </Field>
+        </div>
+
+        <div className="rounded-2xl border border-[var(--theme-card-border)] p-3">
+          <p className="text-[10px] font-black uppercase tracking-[0.14em] text-[var(--theme-text-muted)]">
+            Outcome appearance
+          </p>
+          <p className="mt-1 text-[10px] text-[var(--theme-text-muted)]">
+            Short labels and colors turn the poll into a matchup card (team codes, brand colors).
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                {
+                  side: "yes",
+                  tone: "var(--theme-yes)",
+                  short: draft.yesShortLabel,
+                  color: draft.yesColor,
+                  icon: draft.yesIconUrl
+                },
+                {
+                  side: "no",
+                  tone: "var(--theme-no)",
+                  short: draft.noShortLabel,
+                  color: draft.noColor,
+                  icon: draft.noIconUrl
+                }
+              ] as const
+            ).map((entry) => (
+              <div key={entry.side} className="space-y-2 rounded-xl border border-[var(--theme-card-border)] p-2.5">
+                <p className="text-[9.5px] font-black uppercase tracking-wider" style={{ color: entry.tone }}>
+                  {entry.side} side
+                </p>
+                <Field name={`${entry.side}ShortLabel`}>
+                  <FieldLabel className="text-[9px]">Short label</FieldLabel>
+                  <Input
+                    value={entry.short}
+                    maxLength={16}
+                    placeholder={entry.side === "yes" ? "e.g. MIA" : "e.g. IND"}
+                    onValueChange={(value) => patch(entry.side === "yes" ? "yesShortLabel" : "noShortLabel", value)}
+                  />
+                </Field>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    aria-label={`${entry.side} color`}
+                    value={
+                      /^#[0-9a-f]{6}$/i.test(entry.color) ? entry.color : entry.side === "yes" ? "#070BDC" : "#E8142B"
+                    }
+                    onChange={(event) => patch(entry.side === "yes" ? "yesColor" : "noColor", event.target.value)}
+                    className="h-8 w-10 shrink-0 cursor-pointer rounded-md border border-[var(--theme-card-border)] bg-transparent p-0.5"
+                  />
+                  <Input
+                    value={entry.color}
+                    maxLength={16}
+                    placeholder="#070BDC"
+                    onValueChange={(value) => patch(entry.side === "yes" ? "yesColor" : "noColor", value)}
+                    className="h-8 flex-1"
+                  />
+                </div>
+                <Field name={`${entry.side}IconUrl`}>
+                  <FieldLabel className="text-[9px]">Icon URL (SVG or PNG)</FieldLabel>
+                  <Input
+                    value={entry.icon}
+                    placeholder="https://…/icon.svg"
+                    onValueChange={(value) => patch(entry.side === "yes" ? "yesIconUrl" : "noIconUrl", value)}
+                  />
+                </Field>
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="grid gap-3 lg:grid-cols-[1fr_1fr]">
@@ -314,17 +465,22 @@ export default function AdminPollEditor({ pollId }: { pollId: string | null }) {
                     placeholder="https://… or upload a file"
                   />
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <label className="flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--theme-card-border)] px-3 text-[11px] font-bold text-[var(--theme-text)] active:scale-95">
-                      <Upload className="h-3.5 w-3.5" />
-                      {uploading ? "Uploading…" : "Upload"}
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        disabled={uploading}
-                        onChange={(event) => void onFile(event)}
-                      />
-                    </label>
+                    <FileInput
+                      accept={["image/png", "image/jpeg", "image/webp"]}
+                      maxSize={4 * 1024 * 1024}
+                      maxFiles={1}
+                      disabled={uploading}
+                      onValueChange={(files) => {
+                        const file = files[0];
+                        if (file) void uploadFile(file);
+                      }}
+                      onReject={() => toast.error("Only PNG, JPG or WebP images up to 4 MB.")}
+                    >
+                      <FileInputTrigger className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--theme-card-border)] px-3 text-[11px] font-bold text-[var(--theme-text)] active:scale-95">
+                        <Upload className="h-3.5 w-3.5" />
+                        {uploading ? "Uploading…" : "Upload"}
+                      </FileInputTrigger>
+                    </FileInput>
                     {draft.image && (
                       <Button
                         onClick={() => patch("image", "")}

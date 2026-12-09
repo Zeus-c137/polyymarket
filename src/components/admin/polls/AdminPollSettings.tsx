@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Loader2, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, Folder, Loader2, Plus, RefreshCw, X } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -9,12 +9,138 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { toast } from "sonner";
 import { readApiJson } from "../../../utils/api";
 import { navigatePoll, pollsNav } from "./nav";
-import Breadcrumbs from "./Breadcrumbs";
+import { normalizePollCategories, type PollCategory } from "../../../utils/pollCategories";
+
+/** One category row: identity, subcategories, icon and actions. */
+function CategoryRow({
+  category,
+  saving,
+  onSave,
+  onRemove
+}: {
+  category: PollCategory;
+  saving: boolean;
+  onSave: (next: PollCategory, message?: string) => void;
+  onRemove: () => void;
+}) {
+  const [icon, setIcon] = useState(category.icon);
+  const [childName, setChildName] = useState("");
+  const [childIcon, setChildIcon] = useState("");
+
+  useEffect(() => setIcon(category.icon), [category.icon]);
+
+  const addChild = () => {
+    const name = childName.trim();
+    if (!name) return;
+    if (category.children.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) {
+      toast.error("That subcategory already exists.");
+      return;
+    }
+    onSave(
+      { ...category, children: [...category.children, { name, icon: childIcon.trim() }] },
+      `Subcategory "${name}" added.`
+    );
+    setChildName("");
+    setChildIcon("");
+  };
+
+  return (
+    <tr className="border-t border-[var(--theme-card-border)] align-top">
+      <td className="px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          {icon ? (
+            <img src={icon} alt="" className="h-5 w-5 shrink-0 object-contain" />
+          ) : (
+            <Folder className="h-4 w-4 shrink-0 text-[var(--theme-text-muted)]" />
+          )}
+          <span className="font-bold text-[var(--theme-text)]">{category.name}</span>
+        </div>
+        <Input
+          value={icon}
+          onChange={(event) => setIcon(event.target.value)}
+          onBlur={() => {
+            if (icon !== category.icon) onSave({ ...category, icon }, "Category icon saved.");
+          }}
+          placeholder="Icon URL (optional)"
+          className="mt-1.5 h-7 w-full text-[10px]"
+          maxLength={512}
+        />
+      </td>
+
+      <td className="px-3 py-2.5">
+        {category.children.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {category.children.map((child) => (
+              <span
+                key={child.name}
+                className="flex items-center gap-1 rounded-full border border-[var(--theme-card-border)] px-2 py-0.5 text-[10px] font-bold text-[var(--theme-text)]"
+              >
+                {child.icon ? <img src={child.icon} alt="" className="h-3 w-3 object-contain" /> : null}
+                {child.name}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    onSave(
+                      { ...category, children: category.children.filter((entry) => entry.name !== child.name) },
+                      `Subcategory "${child.name}" removed.`
+                    )
+                  }
+                  aria-label={`Remove ${child.name}`}
+                  className="text-[var(--theme-text-muted)] transition hover:text-rose-500 disabled:opacity-30"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[10px] text-[var(--theme-text-muted)]">None</span>
+        )}
+        <div className="mt-1.5 flex gap-1">
+          <Input
+            value={childName}
+            onChange={(event) => setChildName(event.target.value)}
+            placeholder="New subcategory"
+            className="h-7 flex-1 text-[10px]"
+            maxLength={64}
+          />
+          <Input
+            value={childIcon}
+            onChange={(event) => setChildIcon(event.target.value)}
+            placeholder="Icon URL"
+            className="h-7 w-24 text-[10px]"
+            maxLength={512}
+          />
+          <Button
+            onClick={addChild}
+            disabled={saving || !childName.trim()}
+            className="h-7 shrink-0 rounded-lg px-2 text-[10px] font-bold disabled:opacity-50"
+          >
+            <Plus className="h-3 w-3" />
+          </Button>
+        </div>
+      </td>
+
+      <td className="px-3 py-2.5 text-right">
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={saving}
+          aria-label={`Remove ${category.name}`}
+          className="rounded-full p-1 text-[var(--theme-text-muted)] transition hover:text-rose-500 disabled:opacity-30"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </td>
+    </tr>
+  );
+}
 
 export default function AdminPollSettings() {
   const [config, setConfig] = useState<any>(null);
   const [stakedEnabled, setStakedEnabled] = useState(false);
-  const [categories, setCategories] = useState<string[]>([]);
+  const [categories, setCategories] = useState<PollCategory[]>([]);
   const [newCategory, setNewCategory] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,11 +155,7 @@ export default function AdminPollSettings() {
       const next = data.config || data;
       setConfig(next);
       setStakedEnabled(Boolean(next?.stakedPollsEnabled));
-      setCategories(
-        Array.isArray(next?.pollCategories)
-          ? next.pollCategories.filter((value: unknown) => typeof value === "string" && value.trim())
-          : []
-      );
+      setCategories(normalizePollCategories(next?.pollCategories));
       setError("");
     } catch (err: any) {
       setError(err?.message || "Poll settings could not be loaded.");
@@ -64,7 +186,7 @@ export default function AdminPollSettings() {
       const next = saved.config || { ...current, ...patch };
       setConfig(next);
       setStakedEnabled(Boolean(next.stakedPollsEnabled));
-      setCategories(Array.isArray(next.pollCategories) ? next.pollCategories : []);
+      setCategories(normalizePollCategories(next.pollCategories));
       window.dispatchEvent(new Event("siteConfigUpdated"));
       try {
         localStorage.setItem("siteConfigUpdatedAt", String(Date.now()));
@@ -92,12 +214,12 @@ export default function AdminPollSettings() {
   const addCategory = async () => {
     const name = newCategory.trim().slice(0, 64);
     if (!name) return;
-    if (categories.some((existing) => existing.toLowerCase() === name.toLowerCase())) {
+    if (categories.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
       toast.error("That category already exists.");
       return;
     }
     try {
-      await persist({ pollCategories: [...categories, name] });
+      await persist({ pollCategories: [...categories, { name, icon: "", children: [] }] });
       setNewCategory("");
       toast.success(`Category "${name}" added.`);
     } catch (err: any) {
@@ -107,8 +229,17 @@ export default function AdminPollSettings() {
 
   const removeCategory = async (name: string) => {
     try {
-      await persist({ pollCategories: categories.filter((existing) => existing !== name) });
+      await persist({ pollCategories: categories.filter((existing) => existing.name !== name) });
       toast.success(`Category "${name}" removed.`);
+    } catch (err: any) {
+      toast.error(err?.message || "Categories could not be saved.");
+    }
+  };
+
+  const saveCategory = async (next: PollCategory, message?: string) => {
+    try {
+      await persist({ pollCategories: categories.map((entry) => (entry.name === next.name ? next : entry)) });
+      if (message) toast.success(message);
     } catch (err: any) {
       toast.error(err?.message || "Categories could not be saved.");
     }
@@ -125,7 +256,6 @@ export default function AdminPollSettings() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <Breadcrumbs items={[{ label: "Polls", href: pollsNav.list }, { label: "Settings" }]} />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <Button
@@ -190,27 +320,35 @@ export default function AdminPollSettings() {
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {categories.length === 0 && (
-            <p className="text-[11px] text-[var(--theme-text)] opacity-60">No categories yet.</p>
-          )}
-          {categories.map((category) => (
-            <span
-              key={category}
-              className="flex items-center gap-1 rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40 px-2.5 py-1 text-[11px] font-bold text-[var(--theme-text)]"
-            >
-              {category}
-              <button
-                type="button"
-                onClick={() => void removeCategory(category)}
-                disabled={saving}
-                aria-label={`Remove ${category}`}
-                className="rounded-full text-[var(--theme-text)] opacity-60 transition hover:opacity-100 active:scale-90 disabled:opacity-30"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+        <div className="mt-3 overflow-x-auto rounded-xl border border-[var(--theme-card-border)]">
+          <table className="w-full min-w-[40rem] text-left text-[11px]">
+            <thead className="bg-[var(--theme-bg)]/40 text-[9px] uppercase tracking-wider text-[var(--theme-text-muted)]">
+              <tr>
+                <th className="px-3 py-2 font-black">Category</th>
+                <th className="px-3 py-2 font-black">Subcategories</th>
+                <th className="px-3 py-2 text-right font-black">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {categories.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="px-3 py-6 text-center text-[10px] text-[var(--theme-text)] opacity-60">
+                    No categories yet.
+                  </td>
+                </tr>
+              ) : (
+                categories.map((category) => (
+                  <CategoryRow
+                    key={category.name}
+                    category={category}
+                    saving={saving}
+                    onSave={(next, message) => void saveCategory(next, message)}
+                    onRemove={() => void removeCategory(category.name)}
+                  />
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
 
         <div className="mt-3 flex items-center gap-2">

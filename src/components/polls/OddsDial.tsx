@@ -25,8 +25,8 @@ export default function OddsDial({
   const leading = Math.max(yes, no);
   const isVoid = status === "void";
   const isSettled = status === "settled";
-  const yesColor = isVoid ? "var(--theme-text-muted)" : "var(--theme-yes)";
-  const noColor = isVoid ? "var(--theme-text-muted)" : "var(--theme-no)";
+  const yesColor = isVoid ? "var(--theme-text-muted)" : "var(--theme-yes-fill)";
+  const noColor = isVoid ? "var(--theme-text-muted)" : "var(--theme-no-fill)";
   const radius = 42;
   const circumference = 2 * Math.PI * radius;
   const yesLength = circumference * (yes / 100);
@@ -64,7 +64,7 @@ export default function OddsDial({
       <div className="absolute inset-0 grid place-items-center text-center">
         <div>
           <div
-            className="font-display font-black leading-none tabular-nums"
+            className="font-grotesk font-black leading-none tabular-nums"
             style={{
               fontSize: compact ? 11 : size * 0.21,
               color: isVoid ? "var(--theme-text-muted)" : yesSide ? "var(--theme-yes)" : "var(--theme-no)"

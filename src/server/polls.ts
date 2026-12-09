@@ -361,6 +361,10 @@ function outcomeViews(poll: PollRow, outcomes: OutcomeRow[]): { views: PollOutco
     return {
       key,
       label: OUTCOME_LABELS[key],
+      description: String(row?.description || ""),
+      shortLabel: String(row?.shortLabel || ""),
+      color: String(row?.color || ""),
+      iconUrl: String(row?.iconUrl || ""),
       poolAmount,
       stakeCount: Math.max(0, Number(row?.stakeCount || 0)),
       voteCount,
@@ -411,6 +415,7 @@ function buildSnapshot(
     question: poll.question,
     description: poll.description || "",
     category: poll.category || "General",
+    subcategory: poll.subcategory || "",
     image: poll.image || "",
     mode: asMode(poll.mode),
     status: effectiveStatus(poll),
@@ -603,6 +608,7 @@ function positionPollView(poll: PollRow, outcomes: OutcomeRow[]): PollPositionVi
     settledOutcomeKey: poll.settledOutcomeKey ? normalizeOutcomeKey(poll.settledOutcomeKey) : null,
     image: poll.image || "",
     category: poll.category || "General",
+    subcategory: poll.subcategory || "",
     poolTotal,
     yesPct: yes?.impliedPct ?? 50,
     noPct: no?.impliedPct ?? 50,
@@ -896,6 +902,7 @@ export async function createPoll(input: {
   question: unknown;
   description?: unknown;
   category?: unknown;
+  subcategory?: unknown;
   image?: unknown;
   mode?: unknown;
   closesAt?: unknown;
@@ -904,6 +911,14 @@ export async function createPoll(input: {
   perUserCap?: unknown;
   rulesText?: unknown;
   resolutionSourceUrl?: unknown;
+  yesDescription?: unknown;
+  noDescription?: unknown;
+  yesShortLabel?: unknown;
+  noShortLabel?: unknown;
+  yesColor?: unknown;
+  noColor?: unknown;
+  yesIconUrl?: unknown;
+  noIconUrl?: unknown;
 }): Promise<PollSnapshot> {
   const db = requirePollDb();
   const question = String(input.question || "").trim();
@@ -937,6 +952,9 @@ export async function createPoll(input: {
         String(input.category || "General")
           .trim()
           .slice(0, 64) || "General",
+      subcategory: String(input.subcategory || "")
+        .trim()
+        .slice(0, 64),
       image: String(input.image || "")
         .trim()
         .slice(0, 512),
@@ -961,6 +979,22 @@ export async function createPoll(input: {
         pollId: id,
         key,
         label: OUTCOME_LABELS[key],
+        description:
+          String((key === "yes" ? input.yesDescription : input.noDescription) || "")
+            .trim()
+            .slice(0, 255) || null,
+        shortLabel:
+          String((key === "yes" ? input.yesShortLabel : input.noShortLabel) || "")
+            .trim()
+            .slice(0, 16) || null,
+        color:
+          String((key === "yes" ? input.yesColor : input.noColor) || "")
+            .trim()
+            .slice(0, 16) || null,
+        iconUrl:
+          String((key === "yes" ? input.yesIconUrl : input.noIconUrl) || "")
+            .trim()
+            .slice(0, 512) || null,
         poolAmount: 0,
         stakeCount: 0,
         voteCount: 0
@@ -979,6 +1013,7 @@ export async function updateDraftPoll(
     question?: unknown;
     description?: unknown;
     category?: unknown;
+    subcategory?: unknown;
     image?: unknown;
     mode?: unknown;
     closesAt?: unknown;
@@ -987,6 +1022,14 @@ export async function updateDraftPoll(
     perUserCap?: unknown;
     rulesText?: unknown;
     resolutionSourceUrl?: unknown;
+    yesDescription?: unknown;
+    noDescription?: unknown;
+    yesShortLabel?: unknown;
+    noShortLabel?: unknown;
+    yesColor?: unknown;
+    noColor?: unknown;
+    yesIconUrl?: unknown;
+    noIconUrl?: unknown;
   }
 ): Promise<PollSnapshot> {
   const db = requirePollDb();
@@ -1021,6 +1064,10 @@ export async function updateDraftPoll(
       String(patch.category || "General")
         .trim()
         .slice(0, 64) || "General";
+  if (patch.subcategory !== undefined)
+    update.subcategory = String(patch.subcategory || "")
+      .trim()
+      .slice(0, 64);
   if (patch.mode !== undefined) update.mode = String(patch.mode) === "staked" ? "staked" : "free";
   if (patch.closesAt !== undefined) {
     const closesAt = String(patch.closesAt || "").trim();
@@ -1052,8 +1099,120 @@ export async function updateDraftPoll(
     .update(schema.polls)
     .set(update as any)
     .where(eq(schema.polls.id, poll.id));
+
+  // Outcome presentation lives on its own rows, so it is saved beside the poll.
+  const patchFields = patch as Record<string, unknown>;
+  for (const key of POLL_OUTCOME_KEYS) {
+    const side = key === "yes" ? "yes" : "no";
+    const next: Record<string, unknown> = {};
+    if (patchFields[`${side}Description`] !== undefined) {
+      next.description =
+        String(patchFields[`${side}Description`] || "")
+          .trim()
+          .slice(0, 255) || null;
+    }
+    if (patchFields[`${side}ShortLabel`] !== undefined) {
+      next.shortLabel =
+        String(patchFields[`${side}ShortLabel`] || "")
+          .trim()
+          .slice(0, 16) || null;
+    }
+    if (patchFields[`${side}Color`] !== undefined) {
+      next.color =
+        String(patchFields[`${side}Color`] || "")
+          .trim()
+          .slice(0, 16) || null;
+    }
+    if (patchFields[`${side}IconUrl`] !== undefined) {
+      next.iconUrl =
+        String(patchFields[`${side}IconUrl`] || "")
+          .trim()
+          .slice(0, 512) || null;
+    }
+    if (Object.keys(next).length === 0) continue;
+    await db
+      .update(schema.pollOutcomes)
+      .set(next as any)
+      .where(and(eq(schema.pollOutcomes.pollId, poll.id), eq(schema.pollOutcomes.key, key)));
+  }
   const snapshot = await getPollSnapshot(poll.id);
   if (!snapshot) throw new PollError("The poll was saved, but it could not be reloaded.", 500);
+  return snapshot;
+}
+
+/**
+ * Reopens a finished poll as a fresh draft.
+ *
+ * A settled or void poll keeps its positions, payouts and pool forever, so
+ * "reopen" never mutates the old poll: it clones the setup into a new draft
+ * with empty pools. The admin edits it and publishes like any other draft.
+ */
+export async function reopenPollAsDraft(input: { pollId: string; createdBy: string }): Promise<PollSnapshot> {
+  const db = requirePollDb();
+  const id = `poll_${crypto.randomBytes(8).toString("hex")}`;
+  const now = nowIso();
+  // The source close time is in the past for a finished poll; seed tomorrow so
+  // the draft is publishable as soon as the admin is happy with it.
+  const closesAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  await db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(schema.polls)
+      .where(eq(schema.polls.id, String(input.pollId || "")))
+      .limit(1)
+      .for("update");
+    const source = rows[0];
+    if (!source) throw new PollError("This poll does not exist.", 404);
+    if (asStatus(source.status) === "draft") {
+      throw new PollError("This poll is already a draft. Edit it instead.", 409);
+    }
+    const outcomes = await tx
+      .select()
+      .from(schema.pollOutcomes)
+      .where(eq(schema.pollOutcomes.pollId, source.id));
+
+    await tx.insert(schema.polls).values({
+      id,
+      slug: slugifyQuestion(source.question),
+      question: source.question,
+      description: source.description || "",
+      category: source.category,
+      subcategory: source.subcategory,
+      image: source.image,
+      mode: source.mode,
+      status: "draft",
+      rulesText: source.rulesText || "",
+      resolutionSourceUrl: source.resolutionSourceUrl,
+      closesAt,
+      rakeBps: source.rakeBps,
+      minStake: source.minStake,
+      perUserCap: source.perUserCap,
+      createdBy: String(input.createdBy || source.createdBy).slice(0, 32),
+      createdAt: now,
+      updatedAt: now
+    });
+    await tx.insert(schema.pollOutcomes).values(
+      POLL_OUTCOME_KEYS.map((key) => {
+        const outcome = outcomes.find((row) => row.key === key);
+        return {
+          pollId: id,
+          key,
+          label: outcome?.label || OUTCOME_LABELS[key],
+          description: outcome?.description || null,
+          shortLabel: outcome?.shortLabel || null,
+          color: outcome?.color || null,
+          iconUrl: outcome?.iconUrl || null,
+          poolAmount: 0,
+          stakeCount: 0,
+          voteCount: 0
+        };
+      })
+    );
+  });
+
+  const snapshot = await getPollSnapshot(id);
+  if (!snapshot) throw new PollError("The poll was reopened, but it could not be reloaded.", 500);
   return snapshot;
 }
 
@@ -1785,6 +1944,104 @@ export async function getPollBooks(): Promise<PollBooks> {
 
   summary.voters = voterSet.size;
   return { summary, polls: books };
+}
+
+export interface AdminPollPositionRow {
+  id: string;
+  user: string;
+  side: string;
+  stake: number;
+  status: string;
+  payout: number;
+  createdAt: string;
+  settledAt?: string | null;
+}
+
+export interface AdminPollPositionPage {
+  positions: AdminPollPositionRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  summary: {
+    usersStaked: number;
+    amountStaked: number;
+    amountPaidOut: number;
+    amountRaked: number;
+    openPositions: number;
+  };
+}
+
+/**
+ * One poll's positions, paginated in SQL. The detail page used to read them out
+ * of the global books map, which only covers the newest 100 staked polls and
+ * silently dropped older stakes. Querying by poll id has no such window.
+ */
+export async function getPollPositionPage(input: {
+  pollId: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<AdminPollPositionPage> {
+  const db = requirePollDb();
+  const pollId = String(input.pollId || "");
+  const pageSize = Math.min(Math.max(Math.floor(Number(input.pageSize) || 10), 1), 100);
+  const requestedPage = Math.max(Math.floor(Number(input.page) || 1), 1);
+
+  const [pollRows, summaryRows, totalRows] = await Promise.all([
+    db.select().from(schema.polls).where(eq(schema.polls.id, pollId)).limit(1),
+    db
+      .select({
+        usersStaked: sql<number>`COUNT(DISTINCT ${schema.pollPositions.userId})`,
+        amountStaked: sql<number>`COALESCE(SUM(${schema.pollPositions.stake}), 0)`,
+        amountPaidOut: sql<number>`COALESCE(SUM(CASE WHEN ${schema.pollPositions.status} = 'won' THEN ${schema.pollPositions.payout} ELSE 0 END), 0)`,
+        openPositions: sql<number>`COALESCE(SUM(CASE WHEN ${schema.pollPositions.status} = 'open' THEN 1 ELSE 0 END), 0)`
+      })
+      .from(schema.pollPositions)
+      .where(eq(schema.pollPositions.pollId, pollId)),
+    db
+      .select({ count: sql<number>`COUNT(*)` })
+      .from(schema.pollPositions)
+      .where(eq(schema.pollPositions.pollId, pollId))
+  ]);
+
+  const poll = pollRows[0];
+  if (!poll) throw new PollError("This poll does not exist.", 404);
+
+  const total = Number(totalRows[0]?.count || 0);
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, pageCount);
+
+  const rows = await db
+    .select()
+    .from(schema.pollPositions)
+    .where(eq(schema.pollPositions.pollId, pollId))
+    .orderBy(desc(schema.pollPositions.createdAt))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+
+  return {
+    positions: rows.map((position) => ({
+      id: position.id,
+      user: maskAccount(position.userId),
+      side: String(position.outcomeKey) === "yes" ? "yes" : "no",
+      stake: Number(position.stake || 0),
+      status: String(position.status || "open"),
+      payout: Number(position.payout || 0),
+      createdAt: position.createdAt,
+      settledAt: position.settledAt || null
+    })),
+    total,
+    page,
+    pageSize,
+    pageCount,
+    summary: {
+      usersStaked: Number(summaryRows[0]?.usersStaked || 0),
+      amountStaked: Number(summaryRows[0]?.amountStaked || 0),
+      amountPaidOut: Number(summaryRows[0]?.amountPaidOut || 0),
+      amountRaked: Number(poll.rakeCollected || 0),
+      openPositions: Number(summaryRows[0]?.openPositions || 0)
+    }
+  };
 }
 
 export async function getPollExposure(): Promise<PollExposure[]> {

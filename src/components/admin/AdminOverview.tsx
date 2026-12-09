@@ -1,6 +1,7 @@
 import { useMemo, useEffect, useState } from "react";
 import { Coins, Lock, Percent, Radio, Repeat2, Users } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
+import { Separator } from "@ui-sdk/react/separator";
 import AdminChart from "../AdminChart";
 import MetricCard from "../MetricCard";
 import { useCurrency } from "../../currency";
@@ -155,7 +156,12 @@ export default function AdminOverview({ transactionsList, usersList, siteConfig 
         <AdminChart transactionsList={transactionsList} />
       </div>
 
-      <section className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-4">
+      <Separator className="bg-[var(--theme-card-border)]" />
+
+      <section
+        aria-label="Poll summary"
+        className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-4"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-xs font-black uppercase tracking-wider text-[var(--theme-text)]">Polls</h2>
@@ -248,13 +254,14 @@ export default function AdminOverview({ transactionsList, usersList, siteConfig 
                     <td className="px-2 py-1.5 text-right tabular-nums">{formatCurrency(poll.escrowTotal)}</td>
                     <td className="px-2 py-1.5">{relativeClose(poll.closesAt)}</td>
                     <td className="px-2 py-1.5 text-right">
-                      <button
+                      <Button
                         type="button"
                         onClick={() => navigatePoll(pollsNav.detail(poll.id))}
+                        aria-label={`View poll: ${poll.question}`}
                         className="font-bold text-[var(--theme-primary)] hover:underline"
                       >
                         View
-                      </button>
+                      </Button>
                     </td>
                   </tr>
                 ))}

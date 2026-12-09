@@ -3,6 +3,7 @@ import { ensureDatabaseSchema, ensureUsernameUniqueIndex, getDb, schema } from "
 import { and, eq, desc, asc, isNull, inArray, ne, or, sql } from "drizzle-orm";
 import { UserProfile, ChatMessage, ReferralStat, NotificationItem, SiteConfig } from "../types";
 import { sanitizeSiteConfig } from "../utils/themeTokens";
+import { normalizePollCategories } from "../utils/pollCategories";
 import { canonicalTypeOf, normalizeExternalReference } from "../utils/transactionMeta";
 import { diceBearAvatarUrl } from "../utils/avatar";
 
@@ -2493,6 +2494,10 @@ export async function updateSiteConfig(newConfig: Partial<SiteConfig>): Promise<
           seen.add(key);
           return true;
         });
+    }
+
+    if ((updated as any).pollCategories !== undefined) {
+      (updated as any).pollCategories = normalizePollCategories((updated as any).pollCategories);
     }
 
     if (

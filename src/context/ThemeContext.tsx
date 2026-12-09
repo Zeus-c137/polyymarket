@@ -92,8 +92,10 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{
   siteConfig: SiteConfig | null;
+  /** Admin space previews the configured preset, ignoring the local user override. */
+  adminPreview?: boolean;
   children: React.ReactNode;
-}> = ({ siteConfig: initialConfig, children }) => {
+}> = ({ siteConfig: initialConfig, adminPreview = false, children }) => {
   const [config, setConfig] = useState<SiteConfig | null>(() => {
     return initialConfig || null;
   });
@@ -139,7 +141,11 @@ export const ThemeProvider: React.FC<{
       // Storage is optional; the in-memory choice still applies this session.
     }
   };
-  const isDark = themePreference === "system" ? systemDark : themePreference === "dark";
+  const isDark = adminPreview
+    ? migratePreset(config?.themePreset as string) === "hut12-dark"
+    : themePreference === "system"
+      ? systemDark
+      : themePreference === "dark";
   const themePreset: ThemePreset = isDark ? "hut12-dark" : "hut12-light";
   const themeMode: ThemeMode = isDark ? "dark" : "light";
   const cardStyle = migrateCardStyle(config?.cardStyle as string);
@@ -257,6 +263,7 @@ export const ThemeProvider: React.FC<{
     themeMode,
     themePreference,
     systemDark,
+    adminPreview,
     cardStyle,
     buttonStyle,
     borderRadius,

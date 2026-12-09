@@ -30,7 +30,7 @@ export default function PollAvatar({
   return (
     <div
       aria-hidden
-      className="grid shrink-0 place-items-center overflow-hidden rounded-[14px] border border-[var(--theme-card-border)] bg-[var(--theme-primary)]/10 font-display text-[11px] font-black text-[var(--theme-primary)]"
+      className="grid shrink-0 place-items-center overflow-hidden rounded-[10px] border border-[var(--theme-card-border)] bg-[var(--theme-primary)]/10 font-display text-[11px] font-black text-[var(--theme-primary)]"
       style={{ width: size, height: size, fontSize: `calc(${size} * 0.3)` }}
     >
       {showImage ? (

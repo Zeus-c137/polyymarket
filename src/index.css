@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap");
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
 @import "@ui-sdk/core/web.css" layer(components);
@@ -6,6 +6,8 @@
 @theme {
   --font-sans: var(--theme-font-family), "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--theme-font-family), "Sora", sans-serif;
+  /* Every hero number (odds %, pool size, multipliers) is set in Space Grotesk. */
+  --font-grotesk: "Space Grotesk", var(--theme-font-family), "Sora", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-xs: 0.9375rem;
@@ -20,33 +22,38 @@
   --text-xl--line-height: 2.1rem;
 }
 
-/* Dynamic Theme CSS Variables Defaults — daylight blue */
+/* Dynamic Theme CSS Variables Defaults — electric blue */
 :root {
   color-scheme: light;
   --theme-font-family: "Sora", "Outfit", sans-serif;
   --theme-font-base: 17px;
-  --theme-primary: #2563eb;
-  --theme-primary-shadow: #1e40af;
-  --theme-accent: #3b82f6;
-  --theme-accent-shadow: #1d4ed8;
-  --theme-secondary: #60a5fa;
-  --theme-secondary-shadow: #2563eb;
+  --theme-primary: #070bdc;
+  --theme-primary-shadow: #05068f;
+  --theme-accent: #4f5bff;
+  --theme-accent-shadow: #070bdc;
+  --theme-secondary: #7f8bff;
+  --theme-secondary-shadow: #3d4bff;
   --theme-on-primary: #ffffff;
   --theme-bg: #f4f7fc;
   --theme-card-bg: rgba(255, 255, 255, 0.86);
   --theme-card-border: rgba(15, 23, 42, 0.1);
   --theme-card-shadow: #d7deea;
+  /* Raised surface: the open-positions banner sits above cards, not in them. */
+  --theme-raised-bg: #e9eef9;
   --theme-radius: 1.25rem;
   --input-radius: 0.625rem;
   --theme-text: #0b1220;
   --theme-text-muted: #475a72;
-  /* Outcome colours: a poll's two sides are blue and red, never themed. */
-  --theme-yes: #1d4ed8;
-  --theme-yes-soft: rgba(37, 99, 235, 0.1);
-  --theme-yes-border: rgba(37, 99, 235, 0.38);
-  --theme-no: #b91c1c;
-  --theme-no-soft: rgba(220, 38, 38, 0.1);
-  --theme-no-border: rgba(220, 38, 38, 0.34);
+  /* Outcome colours: a poll's two sides are electric blue and red, never themed. */
+  --theme-yes: #070bdc;
+  --theme-yes-soft: rgba(7, 11, 220, 0.1);
+  --theme-yes-border: rgba(7, 11, 220, 0.38);
+  --theme-no: #e8142b;
+  --theme-no-soft: rgba(254, 21, 41, 0.1);
+  --theme-no-border: rgba(254, 21, 41, 0.34);
+  /* Solid fills for charts and large shapes (the tints above are for text). */
+  --theme-yes-fill: #070bdc;
+  --theme-no-fill: #fe1529;
 }
 
 /* (Browser autofill is handled by the single consolidated block below —
@@ -69,17 +76,21 @@ body {
   color-scheme: dark;
   --theme-bg: #070b14;
   --theme-card-bg: rgba(255, 255, 255, 0.06);
-  --theme-card-border: rgba(96, 165, 250, 0.18);
+  --theme-card-border: rgba(127, 139, 255, 0.18);
   --theme-card-shadow: #000000;
+  --theme-raised-bg: #151d2c;
   --theme-text: #eaf2ff;
   --theme-text-muted: #94a6be;
   --theme-on-primary: #ffffff;
-  --theme-yes: #4c8dff;
-  --theme-yes-soft: rgba(76, 141, 255, 0.16);
-  --theme-yes-border: rgba(76, 141, 255, 0.42);
-  --theme-no: #ff6369;
-  --theme-no-soft: rgba(255, 99, 105, 0.14);
-  --theme-no-border: rgba(255, 99, 105, 0.38);
+  --theme-yes: #7f8bff;
+  --theme-yes-soft: rgba(127, 139, 255, 0.16);
+  --theme-yes-border: rgba(127, 139, 255, 0.42);
+  --theme-no: #ff6b78;
+  --theme-no-soft: rgba(255, 107, 120, 0.14);
+  --theme-no-border: rgba(255, 107, 120, 0.38);
+  /* Chart fills stay vivid on dark instead of using the text tints. */
+  --theme-yes-fill: #4f5bff;
+  --theme-no-fill: #fe1529;
 }
 
 /* Motion easing tokens — stronger than the built-in CSS easings, which lack

@@ -203,6 +203,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
       question VARCHAR(255) NOT NULL,
       description TEXT NULL,
       category VARCHAR(64) NOT NULL DEFAULT 'General',
+      subcategory VARCHAR(64) NOT NULL DEFAULT '',
       image VARCHAR(512) NOT NULL DEFAULT '',
       mode VARCHAR(16) NOT NULL DEFAULT 'free',
       status VARCHAR(16) NOT NULL DEFAULT 'draft',
@@ -229,6 +230,10 @@ export async function ensureDatabaseSchema(): Promise<void> {
       poll_id VARCHAR(64) NOT NULL,
       \`key\` VARCHAR(16) NOT NULL,
       label VARCHAR(32) NOT NULL,
+      description VARCHAR(255) NULL,
+      short_label VARCHAR(16) NULL,
+      color VARCHAR(16) NULL,
+      icon_url VARCHAR(512) NULL,
       pool_amount DOUBLE NOT NULL DEFAULT 0,
       stake_count INT NOT NULL DEFAULT 0,
       vote_count INT NOT NULL DEFAULT 0,
@@ -291,6 +296,27 @@ export async function ensureDatabaseSchema(): Promise<void> {
     await connection.query("ALTER TABLE polls ADD COLUMN resolution_id VARCHAR(64) NULL");
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+  }
+
+  // Subcategory under the poll's main category (e.g. Sports > Football).
+  try {
+    await connection.query("ALTER TABLE polls ADD COLUMN subcategory VARCHAR(64) NOT NULL DEFAULT ''");
+  } catch (error: any) {
+    if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+  }
+
+  // Per-side short descriptions ("Yes: the bill passes", "No: it stalls").
+  for (const [column, type] of [
+    ["description", "VARCHAR(255) NULL"],
+    ["short_label", "VARCHAR(16) NULL"],
+    ["color", "VARCHAR(16) NULL"],
+    ["icon_url", "VARCHAR(512) NULL"]
+  ] as const) {
+    try {
+      await connection.query(`ALTER TABLE poll_outcomes ADD COLUMN ${column} ${type}`);
+    } catch (error: any) {
+      if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+    }
   }
 
   try {

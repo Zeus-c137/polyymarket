@@ -32,8 +32,56 @@ import {
   Folder,
   Calendar,
   Clock,
-  Sparkles
+  Sparkles,
+  Check,
+  ChevronDown,
+  MoreHorizontal
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle
+} from "@ui-sdk/react/alert-dialog";
+import { Button } from "@ui-sdk/react/button";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle
+} from "@ui-sdk/react/dialog";
+import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
+import { Input } from "@ui-sdk/react/input";
+import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
+import {
+  Pagination,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationList,
+  PaginationNext,
+  PaginationPrevious
+} from "@ui-sdk/react/pagination";
+import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectTrigger,
+  SelectValue
+} from "@ui-sdk/react/select";
+import { Separator } from "@ui-sdk/react/separator";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { Textarea } from "@ui-sdk/react/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useCurrency } from "../currency";
@@ -79,6 +127,52 @@ function GiftCountdown({ expiryDate }: { expiryDate: string }) {
     </span>
   );
 }
+
+const adminDialogBackdropClass = "fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm";
+const adminDialogContentClass =
+  "fixed left-1/2 top-1/2 z-[101] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-0 text-[var(--theme-text)] shadow-2xl outline-none";
+const adminTabClass =
+  "shrink-0 cursor-pointer border-b-2 border-transparent pb-3 text-sm font-bold text-[var(--theme-text)] opacity-60 outline-none transition-all hover:opacity-100 data-[selected]:border-[var(--theme-primary)] data-[selected]:opacity-100";
+const adminFieldLabelClass =
+  "block text-[11px] font-sans font-semibold uppercase tracking-wide text-[var(--theme-text)] opacity-60";
+const adminInputClass =
+  "w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-3.5 py-2.5 text-sm text-[var(--theme-text)] outline-none transition-colors focus:border-[var(--theme-primary)]";
+const adminSelectTriggerClass =
+  "flex h-8 items-center gap-1 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-2.5 text-xs font-bold text-[var(--theme-text)] outline-none data-[open]:border-[var(--theme-primary)]";
+const adminSelectContentClass =
+  "z-[120] min-w-[10rem] rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-1 text-[var(--theme-text)] shadow-xl";
+const adminSelectItemClass =
+  "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none data-[highlighted]:bg-[var(--theme-bg)] data-[selected]:text-[var(--theme-primary)]";
+const adminMenuContentClass =
+  "z-[120] min-w-[11rem] rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-1 text-[var(--theme-text)] shadow-xl";
+const adminMenuItemClass =
+  "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none data-[highlighted]:bg-[var(--theme-bg)]";
+const adminIconButtonClass =
+  "grid h-7 w-7 place-items-center rounded-lg border border-[var(--theme-card-border)] text-[var(--theme-text)] transition hover:border-[var(--theme-primary)] disabled:opacity-50";
+
+const TX_STATUS_OPTIONS = [
+  { value: "ALL", label: "All Status" },
+  { value: "PENDING", label: "Pending" },
+  { value: "SUCCESSFUL", label: "Successful" },
+  { value: "FAILED", label: "Failed" }
+];
+const TX_TYPE_OPTIONS = [
+  { value: "ALL", label: "All Types" },
+  { value: "deposit", label: "Deposit (Account Credit)" },
+  { value: "withdrawal", label: "Withdrawal" },
+  { value: "polls", label: "Poll stake / payout / refund" },
+  { value: "admin_adjustment", label: "Admin Adjustment" }
+];
+const TX_MODE_OPTIONS = [
+  { value: "ALL", label: "All Modes" },
+  { value: "automatic", label: "Automated" },
+  { value: "manual", label: "Manual" },
+  { value: "admin", label: "Admin" }
+];
+const ANN_CATEGORY_OPTIONS = [
+  { value: "announcement", label: "Announcement (Alerts)" },
+  { value: "news", label: "News (Dashboard Carousel)" }
+];
 
 export default function AdminView() {
   // Admin always works in UGX: every amount edited here is stored and
@@ -137,24 +231,33 @@ export default function AdminView() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // Admin tabs
-  const [activeAdminTab, setActiveAdminTab] = useState<
-    "home" | "markets" | "users" | "transactions" | "announcements" | "chat" | "config" | "profile" | "giftcodes"
-  >("home");
+  type AdminTab = "home" | "markets" | "users" | "transactions" | "announcements" | "chat" | "config" | "profile" | "giftcodes";
+  // Derive the tab from the URL so a direct load of #/admin/polls/... opens that
+  // page immediately. Previously the tab started at "home" and only hashchange
+  // updated it, so the first navigation of a session (and any same-hash click)
+  // changed the URL without changing the UI.
+  const adminTabFromHash = (hash: string): AdminTab => {
+    const path = hash.replace(/^#/, "") || "/admin";
+    if (path.startsWith("/admin/polls")) return "markets";
+    if (path.startsWith("/admin/users")) return "users";
+    if (path.startsWith("/admin/transactions")) return "transactions";
+    if (path.startsWith("/admin/announcements")) return "announcements";
+    if (path.startsWith("/admin/chat")) return "chat";
+    if (path.startsWith("/admin/config")) return "config";
+    if (path.startsWith("/admin/profile")) return "profile";
+    if (path.startsWith("/admin/giftcodes")) return "giftcodes";
+    return "home";
+  };
+  const [activeAdminTab, setActiveAdminTab] = useState<AdminTab>(() => adminTabFromHash(window.location.hash));
   const [pollHash, setPollHash] = useState(() => window.location.hash);
 
   useEffect(() => {
     const onHash = () => {
       setPollHash(window.location.hash);
-      const path = window.location.hash.replace(/^#/, "") || "/admin";
-      if (path.startsWith("/admin/polls")) setActiveAdminTab("markets");
-      else if (path.startsWith("/admin/users")) setActiveAdminTab("users");
-      else if (path.startsWith("/admin/transactions")) setActiveAdminTab("transactions");
-      else if (path.startsWith("/admin/announcements")) setActiveAdminTab("announcements");
-      else if (path.startsWith("/admin/chat")) setActiveAdminTab("chat");
-      else if (path.startsWith("/admin/config")) setActiveAdminTab("config");
-      else if (path.startsWith("/admin/profile")) setActiveAdminTab("profile");
-      else setActiveAdminTab("home");
+      setActiveAdminTab(adminTabFromHash(window.location.hash));
     };
+    // Run once on mount: the URL may already point deeper than #/admin.
+    onHash();
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -189,8 +292,6 @@ export default function AdminView() {
   const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: string; onConfirm: () => void } | null>(
     null
   );
-
-  const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
 
   // User management modals
   const [userToOverride, setUserToOverride] = useState<UserProfile | null>(null);
@@ -351,7 +452,6 @@ export default function AdminView() {
   };
 
   const handleDeleteAnnouncement = async (id: string) => {
-    setActiveDropdown(null);
     setConfirmDialog({
       title: "Delete Announcement",
       message: "Are you sure you want to delete this announcement?",
@@ -437,15 +537,12 @@ export default function AdminView() {
     }
   };
 
-  const handleSiteImageFile = async (
-    e: React.ChangeEvent<HTMLInputElement>,
+  const uploadSiteImage = async (
+    file: File,
     kind: "logo" | "authbg" | "dashboardbg",
     field: "logoUrl" | "authBgImage" | "dashboardBgImage",
     label: string
   ) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
     const allowed =
       kind === "logo"
         ? ["image/png", "image/jpeg", "image/webp", "image/svg+xml"]
@@ -485,7 +582,12 @@ export default function AdminView() {
     }
   };
 
-  const handleLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => handleSiteImageFile(e, "logo", "logoUrl", "Logo");
+  const handleSiteImageFiles =
+    (kind: "logo" | "authbg" | "dashboardbg", field: "logoUrl" | "authBgImage" | "dashboardBgImage", label: string) =>
+    (files: File[]) => {
+      const file = files[0];
+      if (file) void uploadSiteImage(file, kind, field, label);
+    };
 
   const handleSaveSiteConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -612,7 +714,6 @@ export default function AdminView() {
   };
 
   const handleToggleUserLock = async (u: any) => {
-    setActiveDropdown(null);
     const newLockStatus = !u.locked;
 
     setConfirmDialog({
@@ -738,28 +839,153 @@ export default function AdminView() {
   const paginatedTransactions = sortedTransactions.slice((txPage - 1) * ITEMS_PER_PAGE, txPage * ITEMS_PER_PAGE);
   const totalTxPages = Math.ceil(sortedTransactions.length / ITEMS_PER_PAGE);
 
-  const renderPagination = (currentPage: number, totalPages: number, setPage: (p: number) => void) => {
+  const renderPagination = (
+    currentPage: number,
+    totalPages: number,
+    setPage: (p: number) => void,
+    label = "Pagination"
+  ) => {
     if (totalPages <= 1) return null;
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
     return (
-      <div className="flex items-center justify-between border-t border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-5 py-3">
         <span className="text-xs text-[var(--theme-text)] opacity-70">
-          Page {currentPage} of {totalPages}
+          Page {safePage} of {totalPages}
         </span>
-        <div className="flex gap-2">
-          <button
-            disabled={currentPage === 1}
-            onClick={() => setPage(currentPage - 1)}
-            className="p-1.5 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] text-[var(--theme-text)] hover:brightness-110 disabled:opacity-50 transition-colors bg-[var(--theme-card-bg)] cursor-pointer"
+        <Pagination aria-label={label} pageCount={totalPages} page={safePage} onPageChange={(next) => setPage(next)}>
+          <PaginationList className="flex items-center gap-1">
+            {({ items }) => (
+              <>
+                <PaginationItem>
+                  <PaginationPrevious
+                    aria-label="Previous page"
+                    className="grid h-7 w-7 place-items-center rounded-lg border border-[var(--theme-card-border)] text-[var(--theme-text)] transition hover:border-[var(--theme-primary)] data-[disabled]:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span className="sr-only">Previous</span>
+                  </PaginationPrevious>
+                </PaginationItem>
+                {items.map((item) => (
+                  <PaginationItem key={String(item)}>
+                    {typeof item === "number" ? (
+                      <PaginationLink
+                        page={item}
+                        className="grid h-7 min-w-7 place-items-center rounded-lg px-1.5 text-[11px] font-bold text-[var(--theme-text)] transition hover:border-[var(--theme-primary)] data-[current]:bg-[var(--theme-primary)] data-[current]:text-white"
+                      />
+                    ) : (
+                      <PaginationEllipsis className="grid h-7 w-7 place-items-center text-[var(--theme-text)] opacity-60">
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                      </PaginationEllipsis>
+                    )}
+                  </PaginationItem>
+                ))}
+                <PaginationItem>
+                  <PaginationNext
+                    aria-label="Next page"
+                    className="grid h-7 w-7 place-items-center rounded-lg border border-[var(--theme-card-border)] text-[var(--theme-text)] transition hover:border-[var(--theme-primary)] data-[disabled]:opacity-40"
+                  >
+                    <span className="sr-only">Next</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </PaginationNext>
+                </PaginationItem>
+              </>
+            )}
+          </PaginationList>
+        </Pagination>
+      </div>
+    );
+  };
+
+  const renderAnnouncementsPanel = (kind: "announcements" | "news") => {
+    const isNews = kind === "news";
+    const visibleAnnouncements = announcements.filter((a) => (isNews ? a.category === "news" : a.category !== "news"));
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between py-2">
+          <div>
+            <h2 className="text-lg font-extrabold text-[var(--theme-text)]">
+              {isNews ? "Home News Carousel" : "Global Announcements"}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--theme-text)] opacity-70">
+              {isNews
+                ? "Create news items that appear in the dashboard slider."
+                : "Create updates that broadcast to all users via Alerts."}
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={() => {
+              setEditingAnnx(null);
+              setAnnTitle("");
+              setAnnMessage("");
+              setAnnLink("");
+              setAnnCategory(isNews ? "news" : "announcement");
+              setAnnImageUrl("");
+              setAnnTag("");
+              setAnnAlertUsers(false);
+              setIsCreatingAnnx(true);
+            }}
+            className="btn-3d-primary cursor-pointer px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white transition-all active:translate-y-1"
           >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            disabled={currentPage === totalPages}
-            onClick={() => setPage(currentPage + 1)}
-            className="p-1.5 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] text-[var(--theme-text)] hover:brightness-110 disabled:opacity-50 transition-colors bg-[var(--theme-card-bg)] cursor-pointer"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+            {isNews ? "+ Add News" : "+ Add Announcement"}
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {visibleAnnouncements.map((ann) => (
+            <div
+              key={ann.id}
+              className="relative rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-5 text-[var(--theme-text)] shadow-md transition-all"
+            >
+              <div className="mb-2 flex items-start justify-between">
+                <span className="rounded border border-[var(--theme-primary)]/20 bg-[var(--theme-primary)]/10 px-2 py-0.5 font-mono text-[12px] font-bold uppercase text-[var(--theme-primary)]">
+                  {ann.category}
+                </span>
+                <div className="flex gap-2.5">
+                  <Tooltip>
+                    <TooltipTrigger
+                      aria-label={`Edit announcement ${ann.title}`}
+                      onClick={() => {
+                        setEditingAnnx(ann);
+                        setAnnTitle(ann.title);
+                        setAnnMessage(ann.message);
+                        setAnnLink(ann.readMoreLink || ann.metadata?.link || "");
+                        setAnnCategory(ann.category || "announcement");
+                        setAnnImageUrl(ann.imageUrl || ann.metadata?.imageUrl || "");
+                        setAnnTag(ann.tag || ann.metadata?.tag || "");
+                        setAnnAlertUsers(!!(ann.metadata?.alertUsers ?? true));
+                        setIsCreatingAnnx(true);
+                      }}
+                      className="cursor-pointer text-[var(--theme-text)] opacity-70 transition-colors hover:opacity-100"
+                    >
+                      <Edit className="h-4 w-4" />
+                    </TooltipTrigger>
+                    <TooltipContent className="z-[120]">Edit</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      aria-label={`Delete announcement ${ann.title}`}
+                      onClick={() => void handleDeleteAnnouncement(ann.id)}
+                      className="cursor-pointer text-rose-400 transition-colors hover:text-rose-300"
+                    >
+                      <X className="h-4 w-4" />
+                    </TooltipTrigger>
+                    <TooltipContent className="z-[120]">Delete</TooltipContent>
+                  </Tooltip>
+                </div>
+              </div>
+              <h3 className="mb-1 text-sm font-extrabold leading-snug text-[var(--theme-text)]">{ann.title}</h3>
+              <p className="text-xs text-[var(--theme-text)] opacity-70 line-clamp-2">{ann.message}</p>
+              <div className="mt-3 font-mono text-[12px] text-[var(--theme-text)] opacity-50">
+                {new Date(ann.timestamp).toLocaleString()}
+              </div>
+            </div>
+          ))}
+          {visibleAnnouncements.length === 0 && (
+            <div className="col-span-full py-10 text-center font-mono text-sm text-[var(--theme-text)] opacity-50">
+              No {isNews ? "news items" : "global announcements"} currently published.
+            </div>
+          )}
         </div>
       </div>
     );
@@ -837,16 +1063,17 @@ export default function AdminView() {
 
           {(seedStatus === "success" || seedStatus === "error") && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="pt-2">
-              <button
+              <Button
+                type="button"
                 onClick={() => {
                   window.location.href = window.location.pathname.includes("/activate")
                     ? "/admin/access"
                     : "#/admin/access";
                 }}
-                className="w-full py-3 btn-3d-primary text-white text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="btn-3d-primary flex w-full cursor-pointer items-center justify-center gap-2 py-3 text-xs font-bold uppercase tracking-wider text-white transition-all"
               >
                 Sign In to Admin Console
-              </button>
+              </Button>
             </motion.div>
           )}
         </motion.div>
@@ -885,59 +1112,56 @@ export default function AdminView() {
           </div>
 
           <form onSubmit={handleAdminLogin} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-sans font-semibold uppercase tracking-wide text-[var(--theme-text)] opacity-60">
-                Username / Phone
-              </label>
-              <input
+            <Field name="admin-phone">
+              <FieldLabel className={adminFieldLabelClass}>Username / Phone</FieldLabel>
+              <Input
                 type="text"
                 required
                 autoComplete="username"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] rounded-[14px] text-[var(--theme-text)] text-sm font-sans font-medium outline-none transition-colors select-text"
+                className="input-frosted w-full select-text rounded-[14px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/60 px-4 py-2.5 font-sans text-sm font-medium text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
                 placeholder="Enter identifier"
               />
-            </div>
+            </Field>
 
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-sans font-semibold uppercase tracking-wide text-[var(--theme-text)] opacity-60">
-                Password
-              </label>
+            <Field name="admin-password">
+              <FieldLabel className={adminFieldLabelClass}>Password</FieldLabel>
               <div className="relative">
-                <input
+                <Input
                   type={showLoginPassword ? "text" : "password"}
                   required
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-4 py-2.5 input-frosted bg-[var(--theme-bg)]/60 backdrop-blur-xl border border-[var(--theme-card-border)] focus:border-[var(--theme-primary)] rounded-[14px] text-[var(--theme-text)] text-sm font-sans font-medium outline-none transition-colors pr-10 select-text"
+                  className="input-frosted w-full select-text rounded-[14px] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/60 px-4 py-2.5 pr-10 font-sans text-sm font-medium text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
                   placeholder="••••••••"
                 />
-                <button
+                <Button
                   type="button"
                   onClick={() => setShowLoginPassword(!showLoginPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--theme-text)] opacity-40 hover:opacity-100 transition-opacity"
+                  aria-label={showLoginPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--theme-text)] opacity-40 transition-opacity hover:opacity-100"
                 >
-                  {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+                  {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </Button>
               </div>
-            </div>
+            </Field>
 
-            <button
+            <Button
               type="submit"
               disabled={isLoggingIn}
-              className="w-full py-3 mt-2 btn-3d-primary text-white text-sm font-sans font-bold tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none"
+              className="btn-3d-primary mt-2 flex w-full cursor-pointer select-none items-center justify-center gap-2 py-3 font-sans text-sm font-bold tracking-wide text-white transition-all disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isLoggingIn ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  <Loader2 className="h-4 w-4 animate-spin text-white" />
                   <span>Signing In...</span>
                 </>
               ) : (
                 <span>Sign In</span>
               )}
-            </button>
+            </Button>
           </form>
         </motion.div>
       </div>
@@ -1019,24 +1243,27 @@ export default function AdminView() {
         {/* Mobile Header / Top Nav */}
         <header className="h-16 flex items-center justify-between px-6 bg-transparent shrink-0">
           <div className="flex items-center gap-3">
-            <button
-              className="md:hidden p-1.5 text-[var(--theme-text)] opacity-80 hover:opacity-100"
+            <Button
+              type="button"
+              aria-label="Open admin navigation"
+              className="p-1.5 text-[var(--theme-text)] opacity-80 hover:opacity-100 md:hidden"
               onClick={() => setIsMobileMenuOpen(true)}
             >
-              <LayoutDashboard className="w-5 h-5" />
-            </button>
+              <LayoutDashboard className="h-5 w-5" />
+            </Button>
             <div className="min-w-0">
               <Breadcrumbs items={crumbs} />
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={fetchAllAdminData}
-              className="px-3.5 py-1.5 btn-3d-secondary text-xs md:text-sm font-bold flex items-center gap-2 outline-none cursor-pointer"
+            <Button
+              type="button"
+              onClick={() => void fetchAllAdminData()}
+              className="btn-3d-secondary flex cursor-pointer items-center gap-2 px-3.5 py-1.5 text-xs font-bold outline-none md:text-sm"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
               Refresh
-            </button>
+            </Button>
           </div>
         </header>
 
@@ -1066,9 +1293,14 @@ export default function AdminView() {
                       {siteConfig?.brandName || ""} Admin
                     </span>
                   </div>
-                  <button onClick={() => setIsMobileMenuOpen(false)} className="p-1 text-slate-400">
-                    <X className="w-5 h-5" />
-                  </button>
+                  <Button
+                    type="button"
+                    aria-label="Close admin navigation"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="p-1 text-slate-400"
+                  >
+                    <X className="h-5 w-5" />
+                  </Button>
                 </div>
                 <nav className="flex-1 flex flex-col px-4 py-6 space-y-2 overflow-y-auto">
                   <NavContent dark />
@@ -1096,20 +1328,21 @@ export default function AdminView() {
 
             {activeAdminTab === "users" && (
               <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4 py-2">
-                  <div className="relative w-full sm:w-72">
-                    <Search className="w-4 h-4 text-[var(--theme-text)] opacity-50 absolute left-3 top-2.5" />
-                    <input
+                <div className="flex flex-col items-stretch justify-between gap-4 py-2 sm:flex-row sm:items-center">
+                  <Field name="user-search" className="relative w-full sm:w-72">
+                    <FieldLabel className="sr-only">Search users</FieldLabel>
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--theme-text)] opacity-50" />
+                    <Input
                       type="text"
                       placeholder="Search phone or username..."
                       value={userSearchText}
                       onChange={(e) => {
                         setUserSearchText(e.target.value);
-                        setUsersPage(1); // reset to page 1 on search
+                        setUsersPage(1);
                       }}
-                      className="w-full pl-9 pr-4 py-2 bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
+                      className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] py-2 pl-9 pr-4 text-sm text-[var(--theme-text)] outline-none transition-colors focus:border-[var(--theme-primary)]"
                     />
-                  </div>
+                  </Field>
                 </div>
 
                 <div className="theme-card overflow-hidden flex flex-col text-[var(--theme-text)] transition-all shadow-lg">
@@ -1206,62 +1439,61 @@ export default function AdminView() {
                                   </span>
                                 )}
                               </td>
-                              <td className="px-5 py-4 text-right relative">
-                                <button
-                                  onClick={() => setActiveDropdown(activeDropdown === u.phone ? null : u.phone)}
-                                  className="p-1.5 text-[var(--theme-text)] opacity-70 hover:opacity-100 hover:bg-[var(--theme-bg)] rounded-lg outline-none transition-colors cursor-pointer"
+                              <td className="px-5 py-4 text-right">
+                                <Menu
+                                  onAction={(value) => {
+                                    if (value === "reset-password") {
+                                      setUserToOverride(u);
+                                      setNewOverridePassword("");
+                                    } else if (value === "edit-balance") {
+                                      setUserToAdjust(u);
+                                      setAdjustDirection("credit");
+                                      setAdjustAmount("");
+                                      setAdjustReason("");
+                                    } else if (value === "toggle-lock") {
+                                      void handleToggleUserLock(u);
+                                    }
+                                  }}
                                 >
-                                  <MoreVertical className="w-4 h-4" />
-                                </button>
-
-                                {activeDropdown === u.phone && (
-                                  <>
-                                    <div className="fixed inset-0 z-40" onClick={() => setActiveDropdown(null)}></div>
-                                    <div className="absolute right-8 top-8 w-48 bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] shadow-xl z-50 py-1 flex flex-col text-sm overflow-hidden animate-in fade-in zoom-in-95">
-                                      <button
-                                        onClick={() => {
-                                          setUserToOverride(u);
-                                          setNewOverridePassword("");
-                                          setActiveDropdown(null);
-                                        }}
-                                        className="px-4 py-2.5 text-left hover:bg-[var(--theme-bg)] text-[var(--theme-text)] flex items-center gap-2 font-medium cursor-pointer"
-                                      >
-                                        <Key className="w-4 h-4 text-amber-400" /> Reset Password
-                                      </button>
-                                      <button
-                                        onClick={() => {
-                                          setUserToAdjust(u);
-                                          setAdjustDirection("credit");
-                                          setAdjustAmount("");
-                                          setAdjustReason("");
-                                          setActiveDropdown(null);
-                                        }}
-                                        className="px-4 py-2.5 text-left hover:bg-[var(--theme-bg)] text-[var(--theme-text)] flex items-center gap-2 font-medium cursor-pointer"
-                                      >
-                                        <Coins className="w-4 h-4 text-emerald-400" /> Edit Balance
-                                      </button>
-                                      <div className="h-px bg-[var(--theme-card-border)] my-1 mx-2"></div>
-                                      <button
-                                        onClick={() => handleToggleUserLock(u)}
-                                        className="px-4 py-2.5 text-left hover:bg-[var(--theme-bg)] text-[var(--theme-text)] flex items-center gap-2 font-medium cursor-pointer"
-                                      >
+                                  <MenuTrigger
+                                    aria-label={`Actions for ${u.username || u.phone}`}
+                                    className="ml-auto grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-[var(--theme-text)] opacity-70 outline-none transition hover:bg-[var(--theme-bg)] hover:opacity-100"
+                                  >
+                                    <MoreVertical className="h-4 w-4" />
+                                  </MenuTrigger>
+                                  <MenuContent align="end" className={adminMenuContentClass}>
+                                    <MenuItem value="reset-password" className={adminMenuItemClass}>
+                                      <MenuItemIcon>
+                                        <Key className="h-4 w-4 text-amber-400" />
+                                      </MenuItemIcon>
+                                      Reset Password
+                                    </MenuItem>
+                                    <MenuItem value="edit-balance" className={adminMenuItemClass}>
+                                      <MenuItemIcon>
+                                        <Coins className="h-4 w-4 text-emerald-400" />
+                                      </MenuItemIcon>
+                                      Edit Balance
+                                    </MenuItem>
+                                    <MenuSeparator className="mx-2 my-1 h-px bg-[var(--theme-card-border)]" />
+                                    <MenuItem value="toggle-lock" className={adminMenuItemClass}>
+                                      <MenuItemIcon>
                                         {isLocked ? (
-                                          <Unlock className="w-4 h-4 text-emerald-400" />
+                                          <Unlock className="h-4 w-4 text-emerald-400" />
                                         ) : (
-                                          <Lock className="w-4 h-4 text-rose-400" />
+                                          <Lock className="h-4 w-4 text-rose-400" />
                                         )}
-                                        {isLocked ? "Unlock Account" : "Lock Account"}
-                                      </button>
-                                    </div>
-                                  </>
-                                )}
+                                      </MenuItemIcon>
+                                      {isLocked ? "Unlock Account" : "Lock Account"}
+                                    </MenuItem>
+                                  </MenuContent>
+                                </Menu>
                               </td>
                             </tr>
                           );
                         })}
                         {paginatedUsers.length === 0 && (
                           <tr>
-                            <td colSpan={8} className="px-5 py-8 text-center text-slate-500">
+                            <td colSpan={9} className="px-5 py-8 text-center text-slate-500">
                               No users found.
                             </td>
                           </tr>
@@ -1269,7 +1501,7 @@ export default function AdminView() {
                       </tbody>
                     </table>
                   </div>
-                  {renderPagination(usersPage, totalUsersPages, setUsersPage)}
+                  {renderPagination(usersPage, totalUsersPages, setUsersPage, "User pages")}
                 </div>
               </div>
             )}
@@ -1278,10 +1510,10 @@ export default function AdminView() {
             {activeAdminTab === "transactions" && (
               <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 py-2">
-                  {/* Search Input */}
-                  <div className="relative w-full sm:w-72">
-                    <Search className="w-4 h-4 text-[var(--theme-text)] opacity-50 absolute left-3 top-2.5" />
-                    <input
+                  <Field name="tx-search" className="relative w-full sm:w-72">
+                    <FieldLabel className="sr-only">Search transactions</FieldLabel>
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--theme-text)] opacity-50" />
+                    <Input
                       type="text"
                       placeholder="Search ref or user..."
                       value={txSearchText}
@@ -1289,85 +1521,91 @@ export default function AdminView() {
                         setTxSearchText(e.target.value);
                         setTxPage(1);
                       }}
-                      className="w-full pl-9 pr-4 py-2 bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
+                      className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] py-2 pl-9 pr-4 text-sm text-[var(--theme-text)] outline-none transition-colors focus:border-[var(--theme-primary)]"
                     />
-                  </div>
+                  </Field>
 
                   {/* Filter group with Filter Icon */}
-                  <div className="flex items-center gap-2 bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] p-2 px-3 shadow-sm shrink-0">
-                    <Filter className="w-3.5 h-3.5 text-[var(--theme-text)] opacity-60 shrink-0" />
-                    <div className="flex items-center gap-2 text-xs">
-                      {/* Status Select */}
-                      <select
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-2 px-3 shadow-sm">
+                    <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--theme-text)] opacity-60" />
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Select
+                        items={TX_STATUS_OPTIONS}
                         value={txFilterStatus}
-                        onChange={(e) => {
-                          setTxFilterStatus(e.target.value);
-                          setTxPage(1);
+                        onValueChange={(value) => {
+                          if (value) {
+                            setTxFilterStatus(value);
+                            setTxPage(1);
+                          }
                         }}
-                        className="bg-transparent text-[var(--theme-text)] outline-none cursor-pointer font-bold"
                       >
-                        <option value="ALL" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          All Status
-                        </option>
-                        <option value="PENDING" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Pending
-                        </option>
-                        <option value="SUCCESSFUL" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Successful
-                        </option>
-                        <option value="FAILED" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Failed
-                        </option>
-                      </select>
-                      <span className="text-[var(--theme-card-border)] font-mono">|</span>
-                      {/* Type Select */}
-                      <select
+                        <SelectTrigger aria-label="Transaction status" className={adminSelectTriggerClass}>
+                          <SelectValue placeholder="All Status" />
+                          <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                        </SelectTrigger>
+                        <SelectContent className={adminSelectContentClass}>
+                          {TX_STATUS_OPTIONS.map((option) => (
+                            <SelectItem key={option.value} value={option.value} className={adminSelectItemClass}>
+                              {option.label}
+                              <SelectItemIndicator>
+                                <Check className="h-3.5 w-3.5" />
+                              </SelectItemIndicator>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Separator orientation="vertical" className="h-4 w-px bg-[var(--theme-card-border)]" />
+                      <Select
+                        items={TX_TYPE_OPTIONS}
                         value={txFilterType}
-                        onChange={(e) => {
-                          setTxFilterType(e.target.value);
-                          setTxPage(1);
+                        onValueChange={(value) => {
+                          if (value) {
+                            setTxFilterType(value);
+                            setTxPage(1);
+                          }
                         }}
-                        className="bg-transparent text-[var(--theme-text)] outline-none cursor-pointer font-bold"
                       >
-                        <option value="ALL" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          All Types
-                        </option>
-                        <option value="deposit" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Deposit (Account Credit)
-                        </option>
-                        <option value="withdrawal" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Withdrawal
-                        </option>
-                        <option value="polls" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Poll stake / payout / refund
-                        </option>
-                        <option value="admin_adjustment" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Admin Adjustment
-                        </option>
-                      </select>
-                      <span className="text-[var(--theme-card-border)] font-mono">|</span>
-                      {/* Mode Select */}
-                      <select
+                        <SelectTrigger aria-label="Transaction type" className={adminSelectTriggerClass}>
+                          <SelectValue placeholder="All Types" />
+                          <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                        </SelectTrigger>
+                        <SelectContent className={adminSelectContentClass}>
+                          {TX_TYPE_OPTIONS.map((option) => (
+                            <SelectItem key={option.value} value={option.value} className={adminSelectItemClass}>
+                              {option.label}
+                              <SelectItemIndicator>
+                                <Check className="h-3.5 w-3.5" />
+                              </SelectItemIndicator>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Separator orientation="vertical" className="h-4 w-px bg-[var(--theme-card-border)]" />
+                      <Select
+                        items={TX_MODE_OPTIONS}
                         value={txFilterMode}
-                        onChange={(e) => {
-                          setTxFilterMode(e.target.value);
-                          setTxPage(1);
+                        onValueChange={(value) => {
+                          if (value) {
+                            setTxFilterMode(value);
+                            setTxPage(1);
+                          }
                         }}
-                        className="bg-transparent text-[var(--theme-text)] outline-none cursor-pointer font-bold"
                       >
-                        <option value="ALL" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          All Modes
-                        </option>
-                        <option value="automatic" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Automated
-                        </option>
-                        <option value="manual" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Manual
-                        </option>
-                        <option value="admin" className="bg-[var(--theme-card-bg)] text-[var(--theme-text)]">
-                          Admin
-                        </option>
-                      </select>
+                        <SelectTrigger aria-label="Transaction mode" className={adminSelectTriggerClass}>
+                          <SelectValue placeholder="All Modes" />
+                          <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                        </SelectTrigger>
+                        <SelectContent className={adminSelectContentClass}>
+                          {TX_MODE_OPTIONS.map((option) => (
+                            <SelectItem key={option.value} value={option.value} className={adminSelectItemClass}>
+                              {option.label}
+                              <SelectItemIndicator>
+                                <Check className="h-3.5 w-3.5" />
+                              </SelectItemIndicator>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                 </div>
@@ -1443,19 +1681,22 @@ export default function AdminView() {
                                     {tx.withdrawPhone || tx.senderPhone || tx.phone || tx.userId}
                                   </span>
                                   {(tx.operator === "USDT" || tx.senderPhone === "USDT_TRANSFER") && (
-                                    <button
-                                      title="Copy USDT Address"
-                                      onClick={() => {
-                                        const addr = tx.withdrawPhone || tx.senderPhone || tx.phone;
-                                        if (addr) {
-                                          navigator.clipboard.writeText(addr);
-                                          toast.success("Copied address: " + addr);
-                                        }
-                                      }}
-                                      className="p-1 hover:bg-slate-700 rounded text-slate-400 hover:text-white transition-colors"
-                                    >
-                                      <Copy className="w-3 h-3" />
-                                    </button>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        aria-label="Copy USDT address"
+                                        onClick={() => {
+                                          const addr = tx.withdrawPhone || tx.senderPhone || tx.phone;
+                                          if (addr) {
+                                            navigator.clipboard.writeText(addr);
+                                            toast.success("Copied address: " + addr);
+                                          }
+                                        }}
+                                        className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                      </TooltipTrigger>
+                                      <TooltipContent className="z-[120]">Copy USDT address</TooltipContent>
+                                    </Tooltip>
                                   )}
                                 </div>
                                 {tx.referenceId && (
@@ -1554,7 +1795,7 @@ export default function AdminView() {
                                   );
                                 })()}
                               </td>
-                              <td className="px-5 py-4 text-right relative">
+                              <td className="px-5 py-4 text-right">
                                 {(() => {
                                   const st = (tx.status || "").toUpperCase();
                                   const isPending = st === "PENDING" || st === "PROCESSING";
@@ -1563,43 +1804,41 @@ export default function AdminView() {
                                   }
                                   if (isPending) {
                                     return (
-                                      <>
-                                        <button
-                                          onClick={() => setActiveDropdown(activeDropdown === tx.id ? null : tx.id)}
-                                          className="p-1.5 text-[var(--theme-text)] opacity-70 hover:opacity-100 hover:bg-[var(--theme-bg)] rounded-lg outline-none transition-colors cursor-pointer"
+                                      <Menu
+                                        onAction={(value) => {
+                                          if (value === "approve") void handleUpdateTxStatus(tx.id, "SUCCESSFUL");
+                                          if (value === "reject") void handleUpdateTxStatus(tx.id, "FAILED");
+                                        }}
+                                      >
+                                        <MenuTrigger
+                                          aria-label={`Actions for transaction ${tx.id}`}
+                                          className="ml-auto grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-[var(--theme-text)] opacity-70 outline-none transition hover:bg-[var(--theme-bg)] hover:opacity-100"
                                         >
-                                          <MoreVertical className="w-4 h-4" />
-                                        </button>
-                                        {activeDropdown === tx.id && (
-                                          <>
-                                            <div
-                                              className="fixed inset-0 z-40"
-                                              onClick={() => setActiveDropdown(null)}
-                                            ></div>
-                                            <div className="absolute right-8 top-8 w-36 bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] shadow-xl z-50 py-1 flex flex-col text-sm overflow-hidden animate-in fade-in zoom-in-95">
-                                              <button
-                                                onClick={() => {
-                                                  handleUpdateTxStatus(tx.id, "SUCCESSFUL");
-                                                  setActiveDropdown(null);
-                                                }}
-                                                className="px-4 py-2.5 text-left hover:bg-[var(--theme-bg)] text-emerald-400 flex items-center gap-2 cursor-pointer font-medium"
-                                              >
-                                                <CheckCircle2 className="w-4 h-4" /> Approve
-                                              </button>
-                                              <div className="h-px bg-[var(--theme-card-border)] my-1 mx-2"></div>
-                                              <button
-                                                onClick={() => {
-                                                  handleUpdateTxStatus(tx.id, "FAILED");
-                                                  setActiveDropdown(null);
-                                                }}
-                                                className="px-4 py-2.5 text-left hover:bg-[var(--theme-bg)] text-rose-400 flex items-center gap-2 cursor-pointer font-medium"
-                                              >
-                                                <X className="w-4 h-4" /> Reject
-                                              </button>
-                                            </div>
-                                          </>
-                                        )}
-                                      </>
+                                          <MoreVertical className="h-4 w-4" />
+                                        </MenuTrigger>
+                                        <MenuContent align="end" className={adminMenuContentClass}>
+                                          <MenuItem
+                                            value="approve"
+                                            className={`${adminMenuItemClass} text-emerald-400`}
+                                          >
+                                            <MenuItemIcon>
+                                              <CheckCircle2 className="h-4 w-4" />
+                                            </MenuItemIcon>
+                                            Approve
+                                          </MenuItem>
+                                          <MenuSeparator className="mx-2 my-1 h-px bg-[var(--theme-card-border)]" />
+                                          <MenuItem
+                                            value="reject"
+                                            destructive
+                                            className={`${adminMenuItemClass} text-rose-400`}
+                                          >
+                                            <MenuItemIcon>
+                                              <X className="h-4 w-4" />
+                                            </MenuItemIcon>
+                                            Reject
+                                          </MenuItem>
+                                        </MenuContent>
+                                      </Menu>
                                     );
                                   }
                                   return (
@@ -1614,7 +1853,7 @@ export default function AdminView() {
                         })}
                         {paginatedTransactions.length === 0 && (
                           <tr>
-                            <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
+                            <td colSpan={7} className="px-5 py-8 text-center text-slate-500">
                               No transactions found.
                             </td>
                           </tr>
@@ -1622,7 +1861,7 @@ export default function AdminView() {
                       </tbody>
                     </table>
                   </div>
-                  {renderPagination(txPage, totalTxPages, setTxPage)}
+                  {renderPagination(txPage, totalTxPages, setTxPage, "Transaction pages")}
                 </div>
               </div>
             )}
@@ -1630,106 +1869,26 @@ export default function AdminView() {
             {/* TAB: ANNOUNCEMENTS */}
             {activeAdminTab === "announcements" && (
               <div className="animate-in fade-in slide-in-from-bottom-2 duration-300 space-y-6 text-[var(--theme-text)]">
-                {/* Sub-tab Navigation */}
-                <div className="flex border-b border-[var(--theme-card-border)] gap-6 w-full mb-6">
-                  <button
-                    onClick={() => setAnnSubTab("announcements")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer ${annSubTab === "announcements" ? "border-[var(--theme-primary)] text-[var(--theme-text)]" : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"}`}
+                <Tabs
+                  value={annSubTab}
+                  onValueChange={(value) => {
+                    if (value) setAnnSubTab(value);
+                  }}
+                >
+                  <TabsList
+                    aria-label="Announcements"
+                    className="mb-6 flex w-full gap-6 border-b border-[var(--theme-card-border)]"
                   >
-                    User Alerts
-                  </button>
-                  <button
-                    onClick={() => setAnnSubTab("news")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer ${annSubTab === "news" ? "border-[var(--theme-primary)] text-[var(--theme-text)]" : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"}`}
-                  >
-                    Home News Carousel
-                  </button>
-                </div>
-
-                <div className="flex justify-between items-center py-2">
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[var(--theme-text)]">
-                      {annSubTab === "news" ? "Home News Carousel" : "Global Announcements"}
-                    </h2>
-                    <p className="text-sm text-[var(--theme-text)] opacity-70 mt-1">
-                      {annSubTab === "news"
-                        ? "Create news items that appear in the dashboard slider."
-                        : "Create updates that broadcast to all users via Alerts."}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setEditingAnnx(null);
-                      setAnnTitle("");
-                      setAnnMessage("");
-                      setAnnLink("");
-                      setAnnCategory(annSubTab === "news" ? "news" : "announcement");
-                      setAnnImageUrl("");
-                      setAnnTag("");
-                      setAnnAlertUsers(false);
-                      setIsCreatingAnnx(true);
-                    }}
-                    className="btn-3d-primary px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white cursor-pointer active:translate-y-1 transition-all"
-                  >
-                    {annSubTab === "news" ? "+ Add News" : "+ Add Announcement"}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {announcements
-                    .filter((a) => (annSubTab === "news" ? a.category === "news" : a.category !== "news"))
-                    .map((ann) => (
-                      <div
-                        key={ann.id}
-                        className="border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] text-[var(--theme-text)] rounded-[var(--theme-radius)] p-5 relative shadow-md transition-all"
-                      >
-                        <div className="flex justify-between items-start mb-2">
-                          <span className="px-2 py-0.5 rounded text-[12px] font-mono font-bold uppercase bg-[var(--theme-primary)]/10 text-[var(--theme-primary)] border border-[var(--theme-primary)]/20">
-                            {ann.category}
-                          </span>
-                          <div className="flex gap-2.5">
-                            <button
-                              onClick={() => {
-                                setEditingAnnx(ann);
-                                setAnnTitle(ann.title);
-                                setAnnMessage(ann.message);
-                                setAnnLink(ann.readMoreLink || ann.metadata?.link || "");
-                                setAnnCategory(ann.category || "announcement");
-                                setAnnImageUrl(ann.imageUrl || ann.metadata?.imageUrl || "");
-                                setAnnTag(ann.tag || ann.metadata?.tag || "");
-                                setAnnAlertUsers(!!(ann.metadata?.alertUsers ?? true));
-                                setIsCreatingAnnx(true);
-                              }}
-                              className="text-[var(--theme-text)] opacity-70 hover:opacity-100 transition-colors cursor-pointer"
-                              title="Edit"
-                            >
-                              <Edit className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteAnnouncement(ann.id)}
-                              className="text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
-                              title="Delete"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                        <h3 className="text-sm font-extrabold text-[var(--theme-text)] mb-1 leading-snug">
-                          {ann.title}
-                        </h3>
-                        <p className="text-xs text-[var(--theme-text)] opacity-70 line-clamp-2">{ann.message}</p>
-                        <div className="text-[12px] text-[var(--theme-text)] opacity-50 mt-3 font-mono">
-                          {new Date(ann.timestamp).toLocaleString()}
-                        </div>
-                      </div>
-                    ))}
-                  {announcements.filter((a) => (annSubTab === "news" ? a.category === "news" : a.category !== "news"))
-                    .length === 0 && (
-                    <div className="col-span-full text-center py-10 text-[var(--theme-text)] opacity-50 font-mono text-sm">
-                      No {annSubTab === "news" ? "news items" : "global announcements"} currently published.
-                    </div>
-                  )}
-                </div>
+                    <TabsTab value="announcements" className={adminTabClass}>
+                      User Alerts
+                    </TabsTab>
+                    <TabsTab value="news" className={adminTabClass}>
+                      Home News Carousel
+                    </TabsTab>
+                  </TabsList>
+                  <TabsPanel value="announcements">{renderAnnouncementsPanel("announcements")}</TabsPanel>
+                  <TabsPanel value="news">{renderAnnouncementsPanel("news")}</TabsPanel>
+                </Tabs>
               </div>
             )}
 
@@ -1743,95 +1902,40 @@ export default function AdminView() {
             {/* TAB: CONFIG */}
             {activeAdminTab === "config" && (
               <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-                {/* SUB-TABS NAVIGATION */}
-                <div className="flex border-b border-[var(--theme-card-border)] gap-6 w-full mb-6 overflow-x-auto no-scrollbar">
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("brand")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "brand"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
+                <Tabs
+                  value={configSubTab}
+                  onValueChange={(value) => {
+                    if (value) setConfigSubTab(value as typeof configSubTab);
+                  }}
+                >
+                  <TabsList
+                    aria-label="Site configuration"
+                    className="no-scrollbar mb-6 flex w-full gap-6 overflow-x-auto border-b border-[var(--theme-card-border)]"
                   >
-                    Brand Identity
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("theme")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "theme"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    Theme & Aesthetic
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("rewards")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "rewards"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    Rewards
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("referral")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "referral"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    Referral Levels
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("gateways")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "gateways"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    Payment Config & Gateways
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("giftcodes")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "giftcodes"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    Gift Codes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfigSubTab("checkin")}
-                    className={`pb-3 text-sm font-bold transition-all border-b-2 outline-none cursor-pointer shrink-0 ${
-                      configSubTab === "checkin"
-                        ? "border-[var(--theme-primary)] text-[var(--theme-text)]"
-                        : "border-transparent text-[var(--theme-text)] opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    Daily Check-in
-                  </button>
-                </div>
-
-                {(configSubTab === "brand" ||
-                  configSubTab === "theme" ||
-                  configSubTab === "rewards" ||
-                  configSubTab === "referral") && (
+                    <TabsTab value="brand" className={adminTabClass}>
+                      Brand Identity
+                    </TabsTab>
+                    <TabsTab value="theme" className={adminTabClass}>
+                      Theme & Aesthetic
+                    </TabsTab>
+                    <TabsTab value="rewards" className={adminTabClass}>
+                      Rewards
+                    </TabsTab>
+                    <TabsTab value="referral" className={adminTabClass}>
+                      Referral Levels
+                    </TabsTab>
+                    <TabsTab value="gateways" className={adminTabClass}>
+                      Payment Config & Gateways
+                    </TabsTab>
+                    <TabsTab value="giftcodes" className={adminTabClass}>
+                      Gift Codes
+                    </TabsTab>
+                    <TabsTab value="checkin" className={adminTabClass}>
+                      Daily Check-in
+                    </TabsTab>
+                  </TabsList>
                   <form onSubmit={handleSaveSiteConfig} className="space-y-0">
-                    {/* SUBTAB: BRAND */}
-                    {configSubTab === "brand" && (
+                    <TabsPanel value="brand">
                       <div className="space-y-0">
                         {/* General Branding */}
                         <div className="flex flex-col md:flex-row md:gap-12 py-8">
@@ -1843,23 +1947,25 @@ export default function AdminView() {
                           </div>
                           <div className="md:w-2/3 max-w-xl space-y-4">
                             <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                Website Name
-                              </label>
-                              <input
-                                type="text"
-                                value={siteConfig.brandName || ""}
-                                onChange={(e) => setSiteConfig({ ...siteConfig, brandName: e.target.value })}
-                                className="theme-input w-full px-4 py-3 text-sm"
-                                placeholder="e.g. Acme Nodes"
-                              />
+                              <Field>
+                                <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                  Website Name
+                                </FieldLabel>
+                                <Input
+                                  type="text"
+                                  value={siteConfig.brandName || ""}
+                                  onChange={(e) => setSiteConfig({ ...siteConfig, brandName: e.target.value })}
+                                  className="theme-input w-full px-4 py-3 text-sm"
+                                  placeholder="e.g. Acme Nodes"
+                                />
+                              </Field>
                             </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                            <Field name="logo-url" className="space-y-2">
+                              <FieldLabel className="block text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider">
                                 Logo URL or SVG String
-                              </label>
+                              </FieldLabel>
                               <div className="flex gap-4 items-center">
-                                <input
+                                <Input
                                   type="text"
                                   value={siteConfig.logoUrl || ""}
                                   onChange={(e) => setSiteConfig({ ...siteConfig, logoUrl: e.target.value })}
@@ -1874,23 +1980,27 @@ export default function AdminView() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-3">
-                                <label
-                                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-xs font-bold text-[var(--theme-text)] transition-all active:scale-[0.97] ${uploadingField === "logoUrl" ? "opacity-60 pointer-events-none" : "cursor-pointer hover:border-[var(--theme-primary)]"}`}
+                                <FileInput
+                                  accept={["image/png", "image/jpeg", "image/webp", "image/svg+xml"]}
+                                  maxSize={2 * 1024 * 1024}
+                                  maxFiles={1}
+                                  disabled={uploadingField === "logoUrl"}
+                                  onValueChange={handleSiteImageFiles("logo", "logoUrl", "Logo")}
+                                  onReject={() =>
+                                    toast.error("Only PNG, JPG, WebP or SVG images under 2 MB are allowed.")
+                                  }
                                 >
-                                  <input
-                                    type="file"
-                                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                                    className="hidden"
-                                    disabled={uploadingField === "logoUrl"}
-                                    onChange={handleLogoFile}
-                                  />
-                                  {uploadingField === "logoUrl" ? "Uploading…" : "Upload logo from disk"}
-                                </label>
+                                  <FileInputTrigger
+                                    className={`inline-flex items-center gap-2 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-4 py-2.5 text-xs font-bold text-[var(--theme-text)] transition-all active:scale-[0.97] ${uploadingField === "logoUrl" ? "pointer-events-none opacity-60" : "cursor-pointer hover:border-[var(--theme-primary)]"}`}
+                                  >
+                                    {uploadingField === "logoUrl" ? "Uploading…" : "Upload logo from disk"}
+                                  </FileInputTrigger>
+                                </FileInput>
                                 <span className="text-[11px] text-[var(--theme-text)] opacity-60">
                                   PNG / JPG / WebP / SVG, max 2 MB. Saved on the server — then Save configuration.
                                 </span>
                               </div>
-                            </div>
+                            </Field>
 
                             <div className="border-t border-[var(--theme-card-border)] pt-4 mt-4 space-y-4">
                               <h4 className="text-xs font-black uppercase text-[var(--theme-primary)] tracking-wider">
@@ -1899,83 +2009,93 @@ export default function AdminView() {
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    PWA Short Name
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.manifestShortName || ""}
-                                    onChange={(e) =>
-                                      setSiteConfig({ ...siteConfig, manifestShortName: e.target.value })
-                                    }
-                                    className="theme-input w-full px-4 py-3 text-sm"
-                                    placeholder="e.g. Canan AI"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      PWA Short Name
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.manifestShortName || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, manifestShortName: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm"
+                                      placeholder="e.g. Canan AI"
+                                    />
+                                  </Field>
                                 </div>
 
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    PWA Theme Color
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.manifestThemeColor || ""}
-                                    onChange={(e) =>
-                                      setSiteConfig({ ...siteConfig, manifestThemeColor: e.target.value })
-                                    }
-                                    className="theme-input w-full px-4 py-3 text-sm font-mono"
-                                    placeholder="e.g. #020617"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      PWA Theme Color
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.manifestThemeColor || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, manifestThemeColor: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm font-mono"
+                                      placeholder="e.g. #020617"
+                                    />
+                                  </Field>
                                 </div>
                               </div>
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    PWA Background Color
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.manifestBgColor || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, manifestBgColor: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm font-mono"
-                                    placeholder="e.g. #020617"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      PWA Background Color
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.manifestBgColor || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, manifestBgColor: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm font-mono"
+                                      placeholder="e.g. #020617"
+                                    />
+                                  </Field>
                                 </div>
 
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    PWA Description
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.manifestDescription || ""}
-                                    onChange={(e) =>
-                                      setSiteConfig({ ...siteConfig, manifestDescription: e.target.value })
-                                    }
-                                    className="theme-input w-full px-4 py-3 text-sm"
-                                    placeholder="Yes/No markets on the stories that matter, with live pooled odds."
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      PWA Description
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.manifestDescription || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, manifestDescription: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm"
+                                      placeholder="Yes/No markets on the stories that matter, with live pooled odds."
+                                    />
+                                  </Field>
                                 </div>
                               </div>
-                              <div className="space-y-2 mt-4">
-                                <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                              <Field name="seo-description" className="mt-4 space-y-2">
+                                <FieldLabel className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
                                   SEO and link preview description
-                                </label>
-                                <textarea
+                                </FieldLabel>
+                                <Textarea
                                   value={
                                     siteConfig.seoDescription ||
                                     "Yes/No markets on the stories that matter, with live pooled odds. Vote free, stake on an outcome, and withdraw winnings via mobile money or USDT."
                                   }
                                   onChange={(e) => setSiteConfig({ ...siteConfig, seoDescription: e.target.value })}
-                                  className="theme-input w-full min-h-24 px-4 py-3 text-sm resize-y"
+                                  className="theme-input min-h-24 w-full resize-y px-4 py-3 text-sm"
                                   maxLength={320}
                                   placeholder="A short description shown in search results and shared links"
                                 />
-                                <p className="text-[11px] text-[var(--theme-text)] opacity-55">
+                                <FieldDescription className="text-[11px] text-[var(--theme-text)] opacity-55">
                                   Used by search engines and link previews. Keep it clear and concise.
-                                </p>
-                              </div>
+                                </FieldDescription>
+                              </Field>
                             </div>
                           </div>
                         </div>
@@ -1991,56 +2111,58 @@ export default function AdminView() {
                           <div className="md:w-2/3 max-w-xl space-y-6">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                               <div className="space-y-2">
-                                <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider flex items-center gap-1.5">
-                                  <svg
-                                    xmlns="http://www.w3.org/2000/svg"
-                                    viewBox="0 0 24 24"
-                                    className="w-3.5 h-3.5 shrink-0 fill-emerald-500"
-                                  >
-                                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.26-1.38a9.87 9.87 0 004.78 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.91-7.99zM12.05 20.04a8.13 8.13 0 01-4.15-1.13l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 01-1.27-4.29c0-4.54 3.7-8.24 8.24-8.24 2.2 0 4.27.86 5.82 2.41a8.18 8.18 0 012.42 5.83c0 4.54-3.7 8.24-8.27 8.24zm6.74-6.05c-.37-.19-2.2-1.09-2.54-1.21-.34-.12-.59-.19-.84.19-.25.37-.97 1.21-1.19 1.46-.22.25-.44.28-.81.09-.37-.19-1.57-.58-2.99-1.85-.91-.81-1.52-1.81-1.7-2.12-.18-.31-.02-.48.13-.63.14-.14.37-.37.56-.56.18-.19.25-.31.37-.52.12-.22.06-.4-.03-.56-.09-.19-.84-2.02-1.15-2.77-.3-.73-.61-.63-.84-.64l-.72-.01c-.25 0-.65.09-.99.47-.34.37-1.3 1.27-1.3 3.1s1.33 3.6 1.52 3.85c.19.25 2.62 4 6.35 5.61.89.38 1.58.61 2.12.78.89.28 1.7.24 2.34.15.71-.11 2.2-.9 2.51-1.77.31-.87.31-1.61.22-1.77-.09-.16-.34-.25-.71-.43z" />
-                                  </svg>
-                                  <span>WhatsApp Support Link</span>
-                                </label>
-                                <input
-                                  type="url"
-                                  value={siteConfig.whatsappLink || ""}
-                                  onChange={(e) => setSiteConfig({ ...siteConfig, whatsappLink: e.target.value })}
-                                  className="theme-input w-full px-4 py-3 text-sm focus:border-emerald-500"
-                                  placeholder="https://wa.me/..."
-                                />
+                                <Field>
+                                  <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider flex items-center gap-1.5">
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      viewBox="0 0 24 24"
+                                      className="w-3.5 h-3.5 shrink-0 fill-emerald-500"
+                                    >
+                                      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.26-1.38a9.87 9.87 0 004.78 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.91-7.99zM12.05 20.04a8.13 8.13 0 01-4.15-1.13l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 01-1.27-4.29c0-4.54 3.7-8.24 8.24-8.24 2.2 0 4.27.86 5.82 2.41a8.18 8.18 0 012.42 5.83c0 4.54-3.7 8.24-8.27 8.24zm6.74-6.05c-.37-.19-2.2-1.09-2.54-1.21-.34-.12-.59-.19-.84.19-.25.37-.97 1.21-1.19 1.46-.22.25-.44.28-.81.09-.37-.19-1.57-.58-2.99-1.85-.91-.81-1.52-1.81-1.7-2.12-.18-.31-.02-.48.13-.63.14-.14.37-.37.56-.56.18-.19.25-.31.37-.52.12-.22.06-.4-.03-.56-.09-.19-.84-2.02-1.15-2.77-.3-.73-.61-.63-.84-.64l-.72-.01c-.25 0-.65.09-.99.47-.34.37-1.3 1.27-1.3 3.1s1.33 3.6 1.52 3.85c.19.25 2.62 4 6.35 5.61.89.38 1.58.61 2.12.78.89.28 1.7.24 2.34.15.71-.11 2.2-.9 2.51-1.77.31-.87.31-1.61.22-1.77-.09-.16-.34-.25-.71-.43z" />
+                                    </svg>
+                                    <span>WhatsApp Support Link</span>
+                                  </FieldLabel>
+                                  <Input
+                                    type="url"
+                                    value={siteConfig.whatsappLink || ""}
+                                    onChange={(e) => setSiteConfig({ ...siteConfig, whatsappLink: e.target.value })}
+                                    className="theme-input w-full px-4 py-3 text-sm focus:border-emerald-500"
+                                    placeholder="https://wa.me/..."
+                                  />
+                                </Field>
                               </div>
                               <div className="space-y-2">
-                                <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider flex items-center gap-1.5">
-                                  <svg
-                                    xmlns="http://www.w3.org/2000/svg"
-                                    viewBox="0 0 24 24"
-                                    className="w-3.5 h-3.5 shrink-0 fill-sky-500"
-                                  >
-                                    <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.295-.6.295-.002 0-.003 0-.005 0l.213-3.054 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.64-.203-.658-.64.135-.954l11.566-4.458c.538-.196 1.006.128.832.94z" />
-                                  </svg>
-                                  <span>Telegram Channel Link</span>
-                                </label>
-                                <input
-                                  type="url"
-                                  value={siteConfig.telegramLink || ""}
-                                  onChange={(e) => setSiteConfig({ ...siteConfig, telegramLink: e.target.value })}
-                                  className="theme-input w-full px-4 py-3 text-sm focus:border-sky-500"
-                                  placeholder="https://t.me/..."
-                                />
+                                <Field>
+                                  <FieldLabel className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      viewBox="0 0 24 24"
+                                      className="w-3.5 h-3.5 shrink-0 fill-sky-500"
+                                    >
+                                      <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.295-.6.295-.002 0-.003 0-.005 0l.213-3.054 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.64-.203-.658-.64.135-.954l11.566-4.458c.538-.196 1.006.128.832.94z" />
+                                    </svg>
+                                    <span>Telegram Channel Link</span>
+                                  </FieldLabel>
+                                  <Input
+                                    type="url"
+                                    value={siteConfig.telegramLink || ""}
+                                    onChange={(e) => setSiteConfig({ ...siteConfig, telegramLink: e.target.value })}
+                                    className="theme-input w-full px-4 py-3 text-sm focus:border-sky-500"
+                                    placeholder="https://t.me/..."
+                                  />
+                                </Field>
                               </div>
                             </div>
                           </div>
                         </div>
                       </div>
-                    )}
-
-                    {/* SUBTAB: THEME & AESTHETIC — hut12 minimal (2 presets, fixed tokens) */}
-                    {configSubTab === "theme" && (
+                    </TabsPanel>
+                    <TabsPanel value="theme">
                       <div className="py-2 space-y-6">
                         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                           <div className="lg:col-span-7 space-y-5 text-[var(--theme-text)] font-sans">
                             <div className="space-y-2">
-                              <label className="text-xs font-bold uppercase tracking-wider">Theme Preset</label>
+                              <span className="block text-xs font-bold uppercase tracking-wider">Theme Preset</span>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 {HUT12_PRESET_OPTIONS.map((preset) => {
                                   const isActive = (siteConfig.themePreset || "hut12-light") === preset.id;
@@ -2048,6 +2170,8 @@ export default function AdminView() {
                                     <button
                                       key={preset.id}
                                       type="button"
+                                      aria-pressed={isActive}
+                                      aria-label={`Theme preset ${preset.name}`}
                                       onClick={() => {
                                         const details = HUT12_PRESETS[preset.id];
                                         setSiteConfig({
@@ -2115,14 +2239,14 @@ export default function AdminView() {
                               </div>
                             </div>
                             <div className="space-y-1.5">
-                              <label className="text-xs font-semibold block">Custom Wallpapers</label>
+                              <span className="block text-xs font-semibold">Custom Wallpapers</span>
                               <div className="space-y-2">
-                                <div>
-                                  <span className="text-[11px] opacity-70 block mb-1">
+                                <Field name="auth-bg-image">
+                                  <FieldLabel className="mb-1 block text-[11px] opacity-70">
                                     Auth View Background Image URL
-                                  </span>
+                                  </FieldLabel>
                                   <div className="flex gap-3 items-center">
-                                    <input
+                                    <Input
                                       type="text"
                                       value={siteConfig.authBgImage || ""}
                                       onChange={(e) => setSiteConfig({ ...siteConfig, authBgImage: e.target.value })}
@@ -2144,21 +2268,21 @@ export default function AdminView() {
                                       )}
                                     </div>
                                   </div>
-                                  <label
-                                    className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[11px] font-bold text-[var(--theme-text)] transition-all active:scale-[0.97] w-fit ${uploadingField === "authBgImage" ? "opacity-60 pointer-events-none" : "cursor-pointer hover:border-[var(--theme-primary)]"}`}
+                                  <FileInput
+                                    accept={["image/png", "image/jpeg", "image/webp"]}
+                                    maxSize={4 * 1024 * 1024}
+                                    maxFiles={1}
+                                    disabled={uploadingField === "authBgImage"}
+                                    onValueChange={handleSiteImageFiles("authbg", "authBgImage", "Auth background")}
+                                    onReject={() => toast.error("Only PNG, JPG or WebP images under 4 MB are allowed.")}
                                   >
-                                    <input
-                                      type="file"
-                                      accept="image/png,image/jpeg,image/webp"
-                                      className="hidden"
-                                      disabled={uploadingField === "authBgImage"}
-                                      onChange={(e) =>
-                                        handleSiteImageFile(e, "authbg", "authBgImage", "Auth background")
-                                      }
-                                    />
-                                    {uploadingField === "authBgImage" ? "Uploading…" : "Upload from disk (max 4 MB)"}
-                                  </label>
-                                </div>
+                                    <FileInputTrigger
+                                      className={`inline-flex w-fit items-center gap-2 rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-3 py-2 text-[11px] font-bold text-[var(--theme-text)] transition-all active:scale-[0.97] ${uploadingField === "authBgImage" ? "pointer-events-none opacity-60" : "cursor-pointer hover:border-[var(--theme-primary)]"}`}
+                                    >
+                                      {uploadingField === "authBgImage" ? "Uploading…" : "Upload from disk (max 4 MB)"}
+                                    </FileInputTrigger>
+                                  </FileInput>
+                                </Field>
                                 <div>
                                   <span className="text-[11px] opacity-70 block mb-1">
                                     Landing carousel images (4 slides, no fallback)
@@ -2171,8 +2295,9 @@ export default function AdminView() {
                                       const value = String(slides[i] || "");
                                       return (
                                         <div key={i} className="flex gap-2 items-center">
-                                          <input
+                                          <Input
                                             type="text"
+                                            aria-label={`Slide ${i + 1} image URL`}
                                             value={value}
                                             onChange={(e) => {
                                               const next = [0, 1, 2, 3].map((j) =>
@@ -2207,12 +2332,12 @@ export default function AdminView() {
                                     })}
                                   </div>
                                 </div>
-                                <div>
-                                  <span className="text-[11px] opacity-70 block mb-1">
+                                <Field name="dashboard-bg-image">
+                                  <FieldLabel className="mb-1 block text-[11px] opacity-70">
                                     Dashboard Wallpaper / Pattern URL
-                                  </span>
+                                  </FieldLabel>
                                   <div className="flex gap-3 items-center">
-                                    <input
+                                    <Input
                                       type="text"
                                       value={siteConfig.dashboardBgImage || ""}
                                       onChange={(e) =>
@@ -2236,23 +2361,27 @@ export default function AdminView() {
                                       )}
                                     </div>
                                   </div>
-                                  <label
-                                    className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[11px] font-bold text-[var(--theme-text)] transition-all active:scale-[0.97] w-fit ${uploadingField === "dashboardBgImage" ? "opacity-60 pointer-events-none" : "cursor-pointer hover:border-[var(--theme-primary)]"}`}
+                                  <FileInput
+                                    accept={["image/png", "image/jpeg", "image/webp"]}
+                                    maxSize={4 * 1024 * 1024}
+                                    maxFiles={1}
+                                    disabled={uploadingField === "dashboardBgImage"}
+                                    onValueChange={handleSiteImageFiles(
+                                      "dashboardbg",
+                                      "dashboardBgImage",
+                                      "Dashboard wallpaper"
+                                    )}
+                                    onReject={() => toast.error("Only PNG, JPG or WebP images under 4 MB are allowed.")}
                                   >
-                                    <input
-                                      type="file"
-                                      accept="image/png,image/jpeg,image/webp"
-                                      className="hidden"
-                                      disabled={uploadingField === "dashboardBgImage"}
-                                      onChange={(e) =>
-                                        handleSiteImageFile(e, "dashboardbg", "dashboardBgImage", "Dashboard wallpaper")
-                                      }
-                                    />
-                                    {uploadingField === "dashboardBgImage"
-                                      ? "Uploading…"
-                                      : "Upload from disk (max 4 MB)"}
-                                  </label>
-                                </div>
+                                    <FileInputTrigger
+                                      className={`inline-flex w-fit items-center gap-2 rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-3 py-2 text-[11px] font-bold text-[var(--theme-text)] transition-all active:scale-[0.97] ${uploadingField === "dashboardBgImage" ? "pointer-events-none opacity-60" : "cursor-pointer hover:border-[var(--theme-primary)]"}`}
+                                    >
+                                      {uploadingField === "dashboardBgImage"
+                                        ? "Uploading…"
+                                        : "Upload from disk (max 4 MB)"}
+                                    </FileInputTrigger>
+                                  </FileInput>
+                                </Field>
                               </div>
                             </div>
                           </div>
@@ -2368,6 +2497,7 @@ export default function AdminView() {
                                   <div className="space-y-1">
                                     <input
                                       type="text"
+                                      aria-label="Theme mode preview"
                                       readOnly
                                       value={`Theme mode: ${previewMode}`}
                                       style={{
@@ -2383,14 +2513,14 @@ export default function AdminView() {
                                     <button
                                       type="button"
                                       style={{ borderRadius: pRadius, color: "#ffffff" }}
-                                      className="btn-3d-primary py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                                      className="btn-3d-primary flex cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold transition-all"
                                     >
                                       <span>Primary Action</span>
                                     </button>
                                     <button
                                       type="button"
                                       style={{ borderRadius: pRadius, color: "#ffffff" }}
-                                      className="btn-3d-accent py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                                      className="btn-3d-accent flex cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold transition-all"
                                     >
                                       <span>Secondary</span>
                                     </button>
@@ -2401,9 +2531,8 @@ export default function AdminView() {
                           </div>
                         </div>
                       </div>
-                    )}
-
-                    {configSubTab === "rewards" && (
+                    </TabsPanel>
+                    <TabsPanel value="rewards">
                       <div className="flex flex-col md:flex-row md:gap-12 py-4">
                         <div className="md:w-1/3 mb-6 md:mb-0 shrink-0">
                           <h3 className="text-sm font-extrabold text-[var(--theme-text)]">Rewards</h3>
@@ -2412,35 +2541,38 @@ export default function AdminView() {
                           </p>
                         </div>
                         <div className="md:w-2/3 max-w-xl grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <label className="text-xs font-bold opacity-80 uppercase tracking-wider">
-                            Registration Bonus ({currency})
-                            <input
+                          <Field name="registration-bonus">
+                            <FieldLabel className="text-xs font-bold opacity-80 uppercase tracking-wider">
+                              Registration Bonus ({currency})
+                            </FieldLabel>
+                            <Input
                               type="text"
                               inputMode="numeric"
-                              value={siteConfig.registrationBonus ?? 0}
+                              value={String(siteConfig.registrationBonus ?? 0)}
                               onChange={(e) =>
                                 setSiteConfig({ ...siteConfig, registrationBonus: Number(e.target.value) || 0 })
                               }
-                              className="theme-input w-full px-4 py-3 text-sm mt-2"
+                              className="theme-input mt-2 w-full px-4 py-3 text-sm"
                             />
-                          </label>
-                          <label className="text-xs font-bold opacity-80 uppercase tracking-wider">
-                            Base Invite Bonus ({currency})
-                            <input
+                          </Field>
+                          <Field name="invite-bonus">
+                            <FieldLabel className="text-xs font-bold opacity-80 uppercase tracking-wider">
+                              Base Invite Bonus ({currency})
+                            </FieldLabel>
+                            <Input
                               type="text"
                               inputMode="numeric"
-                              value={siteConfig.inviteBonus ?? 0}
+                              value={String(siteConfig.inviteBonus ?? 0)}
                               onChange={(e) =>
                                 setSiteConfig({ ...siteConfig, inviteBonus: Number(e.target.value) || 0 })
                               }
-                              className="theme-input w-full px-4 py-3 text-sm mt-2"
+                              className="theme-input mt-2 w-full px-4 py-3 text-sm"
                             />
-                          </label>
+                          </Field>
                         </div>
                       </div>
-                    )}
-
-                    {configSubTab === "referral" && (
+                    </TabsPanel>
+                    <TabsPanel value="referral">
                       <div className="flex flex-col md:flex-row md:gap-12 py-4">
                         <div className="md:w-1/3 mb-6 md:mb-0 shrink-0">
                           <h3 className="text-sm font-extrabold text-[var(--theme-text)]">Referral Levels</h3>
@@ -2454,514 +2586,24 @@ export default function AdminView() {
                             const key = `level${level}InviteIncomePct`;
                             const fallback = level === 1 ? 15 : level === 2 ? 5 : 0;
                             return (
-                              <label key={level} className="text-xs font-bold opacity-80 uppercase tracking-wider">
-                                Level {level} Commission (%)
-                                <input
+                              <Field key={level} name={key}>
+                                <FieldLabel className="text-xs font-bold opacity-80 uppercase tracking-wider">
+                                  Level {level} Commission (%)
+                                </FieldLabel>
+                                <Input
                                   type="text"
                                   inputMode="decimal"
-                                  value={siteConfig[key] ?? fallback}
+                                  value={String(siteConfig[key] ?? fallback)}
                                   onChange={(e) => setSiteConfig({ ...siteConfig, [key]: Number(e.target.value) || 0 })}
-                                  className="theme-input w-full px-4 py-3 text-sm mt-2"
+                                  className="theme-input mt-2 w-full px-4 py-3 text-sm"
                                 />
-                              </label>
+                              </Field>
                             );
                           })}
                         </div>
                       </div>
-                    )}
-
-                    <div className="flex justify-end sticky bottom-6 z-10 pt-4">
-                      <button
-                        type="submit"
-                        disabled={isLoading}
-                        className="btn-3d-primary text-white px-8 py-3.5 rounded-[var(--theme-radius)] text-sm font-black shadow-xl flex items-center gap-2 transition-all cursor-pointer active:translate-y-1 disabled:opacity-50"
-                      >
-                        {isLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-white" />
-                        ) : (
-                          <Save className="w-4 h-4 text-white" />
-                        )}
-                        Save Configuration
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {/* SUBTAB: GIFT CODES */}
-                {configSubTab === "giftcodes" && (
-                  <div className="space-y-6 py-4 animate-in fade-in duration-200">
-                    {/* Subtab Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <h3 className="text-base font-bold text-[var(--theme-text)] flex items-center gap-2">
-                          <Gift className="w-5 h-5 text-[var(--theme-primary)]" />
-                          Manage Gift Codes
-                        </h3>
-                        <p className="text-xs text-[var(--theme-text)] opacity-70 mt-1">
-                          Generate and distribute bonus gift codes with precise custom expirations.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewGiftCode("");
-                          setNewGiftCodeAmount(5000);
-                          setNewGiftCodeMax(100);
-                          const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
-                          setNewGiftCodeExpiryDateTime(d.toISOString().slice(0, 16));
-                          setIsCreateGiftModalOpen(true);
-                        }}
-                        className="btn-3d-primary text-white font-extrabold text-xs px-4 py-2.5 rounded-[var(--theme-radius)] transition-all shadow-md active:translate-y-1 flex items-center gap-2 cursor-pointer shrink-0"
-                      >
-                        <Plus className="w-4 h-4" />
-                        Create Gift Code
-                      </button>
-                    </div>
-
-                    {/* Gift Code Folders Grid */}
-                    {giftCodesList.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-12 px-4 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)] border border-dashed border-[var(--theme-card-border)] text-center">
-                        <Gift className="w-8 h-8 text-[var(--theme-text)] opacity-40 mb-2 stroke-1" />
-                        <p className="text-xs text-[var(--theme-text)] opacity-60">
-                          No active gift folders. Click the button above to launch one.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                        {giftCodesList.map((gc: any) => {
-                          const isExpired = new Date(gc.expiryDate).getTime() < Date.now();
-                          const isActive = gc.status === "active" && !isExpired;
-                          return (
-                            <motion.div
-                              key={gc.id}
-                              onClick={() => {
-                                setSelectedGiftCode(gc);
-                                setIsDeleteGiftConfirmOpen(false);
-                              }}
-                              whileHover={{ y: -2 }}
-                              whileTap={{ scale: 0.98 }}
-                              className="bg-[var(--theme-card-bg)] p-4 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] hover:border-[var(--theme-primary)] cursor-pointer transition-all duration-200 relative shadow-md flex flex-col justify-between min-h-[120px] overflow-hidden group select-none"
-                            >
-                              {/* Folder Tab Design Accent */}
-                              <div className="absolute -top-[1px] left-4 h-[3px] w-12 bg-amber-500 rounded-b-md shadow-sm group-hover:bg-amber-400 transition-colors" />
-
-                              <div className="flex justify-between items-start">
-                                <div className="p-2 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] group-hover:border-[var(--theme-primary)] transition-colors">
-                                  <Gift
-                                    className={`w-4 h-4 ${isActive ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-40"}`}
-                                  />
-                                </div>
-                                <span
-                                  className={`w-2 h-2 rounded-full ${isActive ? "bg-emerald-500 animate-pulse" : "bg-rose-500"}`}
-                                />
-                              </div>
-
-                              <div className="mt-3">
-                                <h5 className="text-xs font-bold text-[var(--theme-text)] tracking-wider font-mono truncate uppercase">
-                                  {gc.code}
-                                </h5>
-                                <div className="text-[12px] text-[var(--theme-text)] opacity-70 font-mono mt-1.5 flex items-center justify-between gap-1 border-t border-[var(--theme-card-border)] pt-1.5">
-                                  <span className="flex items-center gap-1">
-                                    <Clock className="w-3 h-3 text-[var(--theme-text)] opacity-50 shrink-0" />
-                                    <span>Timer:</span>
-                                  </span>
-                                  <GiftCountdown expiryDate={gc.expiryDate} />
-                                </div>
-                              </div>
-                            </motion.div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* MODAL 1: Create Gift Code */}
-                    <AnimatePresence>
-                      {isCreateGiftModalOpen && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                          {/* Backdrop with backdrop blur */}
-                          <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            onClick={() => {
-                              if (!isCreatingGiftCode) setIsCreateGiftModalOpen(false);
-                            }}
-                            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-                          />
-
-                          {/* Modal Container */}
-                          <motion.div
-                            initial={{ opacity: 0, scale: 0.95, y: 15 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                            transition={{ type: "spring", bounce: 0, duration: 0.35 }}
-                            className="bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] p-6 w-full max-w-md relative z-10 shadow-2xl overflow-hidden"
-                          >
-                            {/* Header */}
-                            <div className="flex justify-between items-start mb-6">
-                              <div className="flex items-center gap-2.5">
-                                <div className="p-2 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] text-[var(--theme-primary)]">
-                                  <Gift className="w-5 h-5" />
-                                </div>
-                                <div>
-                                  <h4 className="text-sm font-extrabold text-[var(--theme-text)]">Create Gift Code</h4>
-                                  <p className="text-[11px] text-[var(--theme-text)] opacity-70 mt-0.5">
-                                    Define name, values and exact expiration date.
-                                  </p>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setIsCreateGiftModalOpen(false)}
-                                disabled={isCreatingGiftCode}
-                                className="p-1 text-[var(--theme-text)] opacity-60 hover:opacity-100 hover:bg-[var(--theme-bg)] rounded-lg transition-colors cursor-pointer"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-
-                            {/* Form */}
-                            <form onSubmit={handleCreateGiftCode} className="space-y-4">
-                              <div>
-                                <label className="block text-xs font-bold text-[var(--theme-text)] opacity-80 mb-1.5 uppercase tracking-wider">
-                                  Code Name
-                                </label>
-                                <input
-                                  type="text"
-                                  value={newGiftCode}
-                                  onChange={(e) => setNewGiftCode(e.target.value)}
-                                  placeholder="e.g. SPECIAL777"
-                                  required
-                                  disabled={isCreatingGiftCode}
-                                  className="w-full bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] px-3 py-2 text-sm text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)] transition-colors uppercase font-mono"
-                                />
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                  <label className="block text-xs font-bold text-[var(--theme-text)] opacity-80 mb-1.5 uppercase tracking-wider">
-                                    Reward Amount ({currency})
-                                  </label>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={newGiftCodeAmount}
-                                    onChange={(e) => setNewGiftCodeAmount(Number(e.target.value))}
-                                    min={1}
-                                    required
-                                    disabled={isCreatingGiftCode}
-                                    className="w-full bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] px-3 py-2 text-sm text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)] transition-colors"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-bold text-[var(--theme-text)] opacity-80 mb-1.5 uppercase tracking-wider">
-                                    Max Claims
-                                  </label>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={newGiftCodeMax}
-                                    onChange={(e) => setNewGiftCodeMax(Number(e.target.value))}
-                                    min={1}
-                                    required
-                                    disabled={isCreatingGiftCode}
-                                    className="w-full bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] px-3 py-2 text-sm text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)] transition-colors"
-                                  />
-                                </div>
-                              </div>
-
-                              <div>
-                                <label className="block text-xs font-bold text-[var(--theme-text)] opacity-80 mb-1.5 uppercase tracking-wider flex items-center gap-1.5">
-                                  <Calendar className="w-3.5 h-3.5 text-[var(--theme-primary)]" />
-                                  Expiration Date & Time
-                                </label>
-                                <input
-                                  type="datetime-local"
-                                  value={newGiftCodeExpiryDateTime}
-                                  onChange={(e) => setNewGiftCodeExpiryDateTime(e.target.value)}
-                                  required
-                                  disabled={isCreatingGiftCode}
-                                  className="w-full bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] px-3 py-2 text-sm text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)] transition-colors"
-                                />
-                              </div>
-
-                              {/* Actions */}
-                              <div className="flex gap-3 justify-end pt-4 border-t border-[var(--theme-card-border)] mt-6">
-                                <button
-                                  type="button"
-                                  onClick={() => setIsCreateGiftModalOpen(false)}
-                                  disabled={isCreatingGiftCode}
-                                  className="px-4 py-2 text-[var(--theme-text)] opacity-70 hover:opacity-100 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="submit"
-                                  disabled={isCreatingGiftCode}
-                                  className="btn-3d-primary text-white font-extrabold text-xs px-5 py-2.5 rounded-[var(--theme-radius)] shadow-md transition-all active:translate-y-1 cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                                >
-                                  {isCreatingGiftCode ? (
-                                    <>
-                                      <Loader2 className="animate-spin w-3.5 h-3.5" />
-                                      Creating...
-                                    </>
-                                  ) : (
-                                    "Deploy Code"
-                                  )}
-                                </button>
-                              </div>
-                            </form>
-                          </motion.div>
-                        </div>
-                      )}
-                    </AnimatePresence>
-
-                    {/* MODAL 2: View Gift Code Details & Inspector */}
-                    <AnimatePresence>
-                      {selectedGiftCode && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                          {/* Backdrop with backdrop blur */}
-                          <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            onClick={() => {
-                              if (!isDeletingGiftCode) setSelectedGiftCode(null);
-                            }}
-                            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-                          />
-
-                          {/* Modal Container */}
-                          <motion.div
-                            initial={{ opacity: 0, scale: 0.95, y: 15 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                            transition={{ type: "spring", bounce: 0, duration: 0.35 }}
-                            className="bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] p-6 w-full max-w-md relative z-10 shadow-2xl overflow-hidden"
-                          >
-                            {/* Header */}
-                            <div className="flex justify-between items-start mb-5">
-                              <div className="flex items-center gap-2.5">
-                                <div className="p-2 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] text-[var(--theme-primary)]">
-                                  <Folder className="w-5 h-5 fill-[var(--theme-primary)]/10" />
-                                </div>
-                                <div>
-                                  <h4 className="text-sm font-bold text-[var(--theme-text)] flex items-center gap-1.5 uppercase font-mono tracking-wider">
-                                    {selectedGiftCode.code}
-                                  </h4>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedGiftCode(null)}
-                                disabled={isDeletingGiftCode}
-                                className="p-1 text-[var(--theme-text)] opacity-60 hover:opacity-100 hover:bg-[var(--theme-bg)] rounded-lg transition-colors cursor-pointer"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-
-                            {/* Inner Content */}
-                            <div className="space-y-4">
-                              {/* Code Copy Row */}
-                              <div className="flex items-center justify-between p-2.5 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)]/55">
-                                <span className="text-xs font-mono font-bold text-[var(--theme-text)] pl-1">
-                                  {selectedGiftCode.code}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(selectedGiftCode.code);
-                                    toast.success("Code copied to clipboard!");
-                                  }}
-                                  className="p-1.5 hover:bg-[var(--theme-card-bg)] text-[var(--theme-text)] opacity-70 hover:opacity-100 rounded-lg transition-all cursor-pointer"
-                                  title="Copy Code"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-
-                              {/* Information stats list */}
-                              <div className="grid grid-cols-2 gap-3">
-                                <div className="p-3 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)]/30 rounded-[var(--theme-radius)]">
-                                  <span className="text-[12px] text-[var(--theme-text)] opacity-60 block mb-0.5">
-                                    Bonus Amount
-                                  </span>
-                                  <span className="text-sm font-bold text-[var(--theme-text)]">
-                                    {formatCurrency(selectedGiftCode.amount)}
-                                  </span>
-                                </div>
-                                <div className="p-3 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)]/30 rounded-[var(--theme-radius)]">
-                                  <span className="text-[12px] text-[var(--theme-text)] opacity-60 block mb-0.5">
-                                    Folder Status
-                                  </span>
-                                  <span
-                                    className={`text-[12px] font-bold px-2 py-0.5 rounded-full inline-block mt-0.5 uppercase ${
-                                      selectedGiftCode.status === "active" &&
-                                      new Date(selectedGiftCode.expiryDate).getTime() > Date.now()
-                                        ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                                        : "bg-rose-500/10 text-rose-500 border border-rose-500/20"
-                                    }`}
-                                  >
-                                    {selectedGiftCode.status === "active" &&
-                                    new Date(selectedGiftCode.expiryDate).getTime() > Date.now()
-                                      ? "active"
-                                      : "expired"}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Live Countdown row */}
-                              <div className="space-y-1 bg-[var(--theme-bg)] p-3.5 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/40">
-                                <div className="flex justify-between items-center text-[11px]">
-                                  <span className="text-[var(--theme-text)] opacity-70 font-medium">
-                                    Time Remaining:
-                                  </span>
-                                  <GiftCountdown expiryDate={selectedGiftCode.expiryDate} />
-                                </div>
-                              </div>
-
-                              {/* Claims progress bar */}
-                              <div className="p-3.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)]/30 rounded-[var(--theme-radius)] space-y-2">
-                                <div className="flex justify-between items-center text-xs">
-                                  <span className="text-[var(--theme-text)] opacity-70 font-medium">
-                                    Claims Redeemed
-                                  </span>
-                                  <span className="font-mono font-semibold text-[var(--theme-text)]">
-                                    {selectedGiftCode.currentRedemptions} / {selectedGiftCode.maxRedemptions}
-                                  </span>
-                                </div>
-                                <div className="h-1.5 w-full bg-[var(--theme-card-bg)] rounded-full overflow-hidden border border-[var(--theme-card-border)]/20">
-                                  <div
-                                    className="h-full bg-[var(--theme-primary)] transition-all duration-300"
-                                    style={{
-                                      width: `${Math.min(
-                                        100,
-                                        (selectedGiftCode.currentRedemptions / selectedGiftCode.maxRedemptions) * 100
-                                      )}%`
-                                    }}
-                                  />
-                                </div>
-                              </div>
-
-                              {/* Full Date & Time detail */}
-                              <div className="space-y-1 bg-[var(--theme-bg)] p-3 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/30">
-                                <div className="flex justify-between items-center text-[11px]">
-                                  <span className="text-[var(--theme-text)] opacity-50">Scheduled Expiry:</span>
-                                  <span className="text-[var(--theme-text)] font-mono font-medium">
-                                    {new Date(selectedGiftCode.expiryDate).toLocaleString()}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Deletion/Revocation Options with Confirmation inside */}
-                              <div className="border-t border-[var(--theme-card-border)] pt-4 mt-6">
-                                {isDeleteGiftConfirmOpen ? (
-                                  <div className="bg-rose-500/10 border border-rose-500/25 p-3.5 rounded-[var(--theme-radius)] space-y-3">
-                                    <p className="text-xs text-rose-500 leading-relaxed font-medium">
-                                      Are you absolutely sure? This will delete the gift code permanently and end any
-                                      future claims.
-                                    </p>
-                                    <div className="flex justify-end gap-2.5">
-                                      <button
-                                        type="button"
-                                        disabled={isDeletingGiftCode}
-                                        onClick={() => setIsDeleteGiftConfirmOpen(false)}
-                                        className="px-3 py-1.5 theme-btn-secondary text-xs"
-                                      >
-                                        Cancel
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={isDeletingGiftCode}
-                                        onClick={() => handleDeleteGiftCode(selectedGiftCode.id)}
-                                        className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-[var(--theme-radius)] text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-                                      >
-                                        {isDeletingGiftCode ? (
-                                          <>
-                                            <Loader2 className="animate-spin w-3 h-3" />
-                                            Deleting...
-                                          </>
-                                        ) : (
-                                          "Confirm Delete"
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <div className="flex justify-between items-center">
-                                    <span className="text-[12px] text-[var(--theme-text)] opacity-50">
-                                      Deleted codes cannot be redeemed.
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setIsDeleteGiftConfirmOpen(true)}
-                                      className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 border border-rose-500/25 rounded-[var(--theme-radius)] text-xs font-semibold transition-colors cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      Delete Gift Code
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </motion.div>
-                        </div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                )}
-
-                {(configSubTab === "checkin" || configSubTab === "gateways") && (
-                  <form onSubmit={handleSaveSiteConfig} className="space-y-0">
-                    {/* SUBTAB: CHECKIN */}
-                    {configSubTab === "checkin" && (
-                      <div className="space-y-6 py-4">
-                        <div className="flex flex-col md:flex-row md:gap-12">
-                          <div className="md:w-1/3 mb-6 md:mb-0 shrink-0">
-                            <h3 className="text-sm font-extrabold text-[var(--theme-text)]">Daily Check-in Config</h3>
-                            <p className="text-xs text-[var(--theme-text)] opacity-70 mt-2 leading-relaxed">
-                              Configure the base bonus amount and increment for consecutive daily check-ins.
-                            </p>
-                          </div>
-                          <div className="flex-1 space-y-6">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                              <div>
-                                <label className="block text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider mb-2">
-                                  Base Bonus ({currency})
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={siteConfig.checkinBaseBonus || ""}
-                                  onChange={(e) =>
-                                    setSiteConfig({ ...siteConfig, checkinBaseBonus: Number(e.target.value) || 0 })
-                                  }
-                                  className="theme-input w-full px-4 py-2.5 text-sm"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider mb-2">
-                                  Daily Increment ({currency})
-                                </label>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={siteConfig.checkinIncrement || ""}
-                                  onChange={(e) =>
-                                    setSiteConfig({ ...siteConfig, checkinIncrement: Number(e.target.value) || 0 })
-                                  }
-                                  className="theme-input w-full px-4 py-2.5 text-sm"
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* SUBTAB: GATEWAYS */}
-                    {configSubTab === "gateways" && (
+                    </TabsPanel>
+                    <TabsPanel value="gateways">
                       <div className="space-y-0">
                         {/* Deposit and withdrawal limits */}
                         <div className="flex flex-col md:flex-row md:gap-12 py-4 border-b border-[var(--theme-card-border)]">
@@ -2973,63 +2615,69 @@ export default function AdminView() {
                             </p>
                           </div>
                           <div className="md:w-2/3 max-w-xl grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                            <Field name="minimum-deposit" className="space-y-2">
+                              <FieldLabel className="block text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider">
                                 Minimum Deposit ({currency})
-                              </label>
-                              <input
+                              </FieldLabel>
+                              <Input
                                 type="number"
                                 min="1"
-                                value={siteConfig.minimumDeposit ?? 20000}
+                                value={String(siteConfig.minimumDeposit ?? 20000)}
                                 onChange={(e) =>
                                   setSiteConfig({ ...siteConfig, minimumDeposit: Number(e.target.value) || 0 })
                                 }
                                 className="theme-input w-full px-4 py-3 text-sm"
                               />
+                            </Field>
+                            <div className="space-y-2">
+                              <Field>
+                                <FieldLabel className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                                  Maximum Deposit ({currency})
+                                </FieldLabel>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={String(siteConfig.maximumDeposit ?? 0)}
+                                  onChange={(e) =>
+                                    setSiteConfig({ ...siteConfig, maximumDeposit: Number(e.target.value) || 0 })
+                                  }
+                                  className="theme-input w-full px-4 py-3 text-sm"
+                                  placeholder="0 = no maximum"
+                                />
+                              </Field>
                             </div>
                             <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                Maximum Deposit ({currency})
-                              </label>
-                              <input
-                                type="number"
-                                min="0"
-                                value={siteConfig.maximumDeposit ?? 0}
-                                onChange={(e) =>
-                                  setSiteConfig({ ...siteConfig, maximumDeposit: Number(e.target.value) || 0 })
-                                }
-                                className="theme-input w-full px-4 py-3 text-sm"
-                                placeholder="0 = no maximum"
-                              />
+                              <Field>
+                                <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                  Minimum Withdrawal ({currency})
+                                </FieldLabel>
+                                <Input
+                                  type="number"
+                                  min="1"
+                                  value={String(siteConfig.minimumWithdrawal ?? 0)}
+                                  onChange={(e) =>
+                                    setSiteConfig({ ...siteConfig, minimumWithdrawal: Number(e.target.value) || 0 })
+                                  }
+                                  className="theme-input w-full px-4 py-3 text-sm"
+                                />
+                              </Field>
                             </div>
                             <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                Minimum Withdrawal ({currency})
-                              </label>
-                              <input
-                                type="number"
-                                min="1"
-                                value={siteConfig.minimumWithdrawal ?? 0}
-                                onChange={(e) =>
-                                  setSiteConfig({ ...siteConfig, minimumWithdrawal: Number(e.target.value) || 0 })
-                                }
-                                className="theme-input w-full px-4 py-3 text-sm"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                Maximum Withdrawal ({currency})
-                              </label>
-                              <input
-                                type="number"
-                                min="0"
-                                value={siteConfig.maximumWithdrawal ?? 5000000}
-                                onChange={(e) =>
-                                  setSiteConfig({ ...siteConfig, maximumWithdrawal: Number(e.target.value) || 0 })
-                                }
-                                className="theme-input w-full px-4 py-3 text-sm"
-                                placeholder="0 = no maximum"
-                              />
+                              <Field>
+                                <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                  Maximum Withdrawal ({currency})
+                                </FieldLabel>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={String(siteConfig.maximumWithdrawal ?? 5000000)}
+                                  onChange={(e) =>
+                                    setSiteConfig({ ...siteConfig, maximumWithdrawal: Number(e.target.value) || 0 })
+                                  }
+                                  className="theme-input w-full px-4 py-3 text-sm"
+                                  placeholder="0 = no maximum"
+                                />
+                              </Field>
                             </div>
                           </div>
                         </div>
@@ -3044,22 +2692,24 @@ export default function AdminView() {
                           </div>
                           <div className="md:w-2/3 max-w-xl space-y-6">
                             <div className="space-y-2">
-                              <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                Global Withdrawal Fee (%)
-                              </label>
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                step="0.1"
-                                min="0"
-                                max="100"
-                                value={siteConfig.withdrawFee !== undefined ? siteConfig.withdrawFee : "0"}
-                                onChange={(e) =>
-                                  setSiteConfig({ ...siteConfig, withdrawFee: parseFloat(e.target.value) || 0 })
-                                }
-                                className="theme-input w-full px-4 py-3 text-sm"
-                                placeholder="e.g. 5"
-                              />
+                              <Field>
+                                <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                  Global Withdrawal Fee (%)
+                                </FieldLabel>
+                                <Input
+                                  type="text"
+                                  inputMode="decimal"
+                                  step="0.1"
+                                  min="0"
+                                  max="100"
+                                  value={String(siteConfig.withdrawFee !== undefined ? siteConfig.withdrawFee : "0")}
+                                  onChange={(e) =>
+                                    setSiteConfig({ ...siteConfig, withdrawFee: parseFloat(e.target.value) || 0 })
+                                  }
+                                  className="theme-input w-full px-4 py-3 text-sm"
+                                  placeholder="e.g. 5"
+                                />
+                              </Field>
                             </div>
                           </div>
                         </div>
@@ -3074,110 +2724,108 @@ export default function AdminView() {
                             </p>
                           </div>
                           <div className="md:w-2/3 max-w-xl grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            {/* Auto Deposit Toggle */}
-                            <div
-                              className="theme-card p-4 transition-all flex items-center justify-between cursor-pointer hover:border-[var(--theme-primary)]"
-                              onClick={() =>
-                                setSiteConfig({
-                                  ...siteConfig,
-                                  allowAutoDeposit: siteConfig.allowAutoDeposit === false ? true : false
-                                })
-                              }
+                            <Field
+                              name="allow-auto-deposit"
+                              className="theme-card flex flex-row items-center justify-between p-4 transition-all hover:border-[var(--theme-primary)]"
                             >
                               <div>
-                                <label className="text-sm font-extrabold text-[var(--theme-text)] block cursor-pointer">
+                                <FieldLabel className="block cursor-pointer text-sm font-extrabold text-[var(--theme-text)]">
                                   Auto Deposits
-                                </label>
-                                <span className="text-xs text-[var(--theme-text)] opacity-70 mt-0.5 block">
+                                </FieldLabel>
+                                <FieldDescription className="mt-0.5 block text-xs text-[var(--theme-text)] opacity-70">
                                   API gateway based
-                                </span>
+                                </FieldDescription>
                               </div>
-                              <input
-                                type="checkbox"
+                              <Switch
+                                aria-label="Auto Deposits"
                                 checked={siteConfig.allowAutoDeposit !== false}
-                                readOnly
-                                className="w-4 h-4 rounded text-[var(--theme-primary)] border-[var(--theme-card-border)] focus:ring-[var(--theme-primary)] cursor-pointer pointer-events-none"
-                              />
-                            </div>
-                            {/* Manual Deposit Toggle */}
-                            <div
-                              className="theme-card p-4 transition-all flex items-center justify-between cursor-pointer hover:border-[var(--theme-primary)]"
-                              onClick={() =>
-                                setSiteConfig({
-                                  ...siteConfig,
-                                  allowManualDeposit: siteConfig.allowManualDeposit === true ? false : true
-                                })
-                              }
+                                onCheckedChange={(checked) =>
+                                  setSiteConfig({ ...siteConfig, allowAutoDeposit: Boolean(checked) })
+                                }
+                                className="shrink-0"
+                              >
+                                <SwitchThumb />
+                              </Switch>
+                            </Field>
+                            <Field
+                              name="allow-manual-deposit"
+                              className="theme-card flex flex-row items-center justify-between p-4 transition-all hover:border-[var(--theme-primary)]"
                             >
                               <div>
-                                <label className="text-sm font-extrabold text-[var(--theme-text)] block cursor-pointer">
+                                <FieldLabel className="block cursor-pointer text-sm font-extrabold text-[var(--theme-text)]">
                                   Manual Deposits
-                                </label>
-                                <span className="text-xs text-[var(--theme-text)] opacity-70 mt-0.5 block">
+                                </FieldLabel>
+                                <FieldDescription className="mt-0.5 block text-xs text-[var(--theme-text)] opacity-70">
                                   Peer-to-peer transfers
-                                </span>
+                                </FieldDescription>
                               </div>
-                              <input
-                                type="checkbox"
+                              <Switch
+                                aria-label="Manual Deposits"
                                 checked={siteConfig.allowManualDeposit === true}
-                                readOnly
-                                className="w-4 h-4 rounded text-[var(--theme-primary)] border-[var(--theme-card-border)] focus:ring-[var(--theme-primary)] cursor-pointer pointer-events-none"
-                              />
-                            </div>
-                            {/* Auto Withdraw Toggle */}
-                            <div
-                              className="theme-card p-4 transition-all flex items-center justify-between cursor-pointer hover:border-[var(--theme-primary)]"
-                              onClick={() => {
-                                const nextAuto = currentWithdrawMode !== "automatic";
-                                setSiteConfig({
-                                  ...siteConfig,
-                                  allowAutoWithdraw: nextAuto,
-                                  allowManualWithdraw: nextAuto ? false : true
-                                });
-                              }}
+                                onCheckedChange={(checked) =>
+                                  setSiteConfig({ ...siteConfig, allowManualDeposit: Boolean(checked) })
+                                }
+                                className="shrink-0"
+                              >
+                                <SwitchThumb />
+                              </Switch>
+                            </Field>
+                            <Field
+                              name="allow-auto-withdraw"
+                              className="theme-card flex flex-row items-center justify-between p-4 transition-all hover:border-[var(--theme-primary)]"
                             >
                               <div>
-                                <label className="text-sm font-extrabold text-[var(--theme-text)] block cursor-pointer">
+                                <FieldLabel className="block cursor-pointer text-sm font-extrabold text-[var(--theme-text)]">
                                   Auto Payouts
-                                </label>
-                                <span className="text-xs text-[var(--theme-text)] opacity-70 mt-0.5 block">
+                                </FieldLabel>
+                                <FieldDescription className="mt-0.5 block text-xs text-[var(--theme-text)] opacity-70">
                                   API gateway based
-                                </span>
+                                </FieldDescription>
                               </div>
-                              <input
-                                type="checkbox"
+                              <Switch
+                                aria-label="Auto Payouts"
                                 checked={currentWithdrawMode === "automatic"}
-                                readOnly
-                                className="w-4 h-4 rounded text-[var(--theme-primary)] border-[var(--theme-card-border)] focus:ring-[var(--theme-primary)] cursor-pointer pointer-events-none"
-                              />
-                            </div>
-                            {/* Manual Withdraw Toggle */}
-                            <div
-                              className="theme-card p-4 transition-all flex items-center justify-between cursor-pointer hover:border-[var(--theme-primary)]"
-                              onClick={() => {
-                                const nextManual = currentWithdrawMode !== "manual";
-                                setSiteConfig({
-                                  ...siteConfig,
-                                  allowManualWithdraw: nextManual,
-                                  allowAutoWithdraw: nextManual ? false : true
-                                });
-                              }}
+                                onCheckedChange={(checked) => {
+                                  const nextAuto = Boolean(checked);
+                                  setSiteConfig({
+                                    ...siteConfig,
+                                    allowAutoWithdraw: nextAuto,
+                                    allowManualWithdraw: nextAuto ? false : true
+                                  });
+                                }}
+                                className="shrink-0"
+                              >
+                                <SwitchThumb />
+                              </Switch>
+                            </Field>
+                            <Field
+                              name="allow-manual-withdraw"
+                              className="theme-card flex flex-row items-center justify-between p-4 transition-all hover:border-[var(--theme-primary)]"
                             >
                               <div>
-                                <label className="text-sm font-extrabold text-[var(--theme-text)] block cursor-pointer">
+                                <FieldLabel className="block cursor-pointer text-sm font-extrabold text-[var(--theme-text)]">
                                   Manual Payouts
-                                </label>
-                                <span className="text-xs text-[var(--theme-text)] opacity-70 mt-0.5 block">
+                                </FieldLabel>
+                                <FieldDescription className="mt-0.5 block text-xs text-[var(--theme-text)] opacity-70">
                                   Peer-to-peer transfers
-                                </span>
+                                </FieldDescription>
                               </div>
-                              <input
-                                type="checkbox"
+                              <Switch
+                                aria-label="Manual Payouts"
                                 checked={currentWithdrawMode === "manual"}
-                                readOnly
-                                className="w-4 h-4 rounded text-[var(--theme-primary)] border-[var(--theme-card-border)] focus:ring-[var(--theme-primary)] cursor-pointer pointer-events-none"
-                              />
-                            </div>
+                                onCheckedChange={(checked) => {
+                                  const nextManual = Boolean(checked);
+                                  setSiteConfig({
+                                    ...siteConfig,
+                                    allowManualWithdraw: nextManual,
+                                    allowAutoWithdraw: nextManual ? false : true
+                                  });
+                                }}
+                                className="shrink-0"
+                              >
+                                <SwitchThumb />
+                              </Switch>
+                            </Field>
                           </div>
                         </div>
 
@@ -3198,40 +2846,50 @@ export default function AdminView() {
                               </h4>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Receiver Phone
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.mtnReceiverPhone || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, mtnReceiverPhone: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-yellow-500"
-                                    placeholder="e.g. 0771234567"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Receiver Phone
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.mtnReceiverPhone || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, mtnReceiverPhone: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-yellow-500"
+                                      placeholder="e.g. 0771234567"
+                                    />
+                                  </Field>
                                 </div>
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Account Name
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.mtnReceiverName || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, mtnReceiverName: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-yellow-500"
-                                    placeholder="e.g. SYSTEM NODE MTN"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Account Name
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.mtnReceiverName || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, mtnReceiverName: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-yellow-500"
+                                      placeholder="e.g. SYSTEM NODE MTN"
+                                    />
+                                  </Field>
                                 </div>
                                 <div className="space-y-2 col-span-1 sm:col-span-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    MTN Logo URL
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.mtnLogoUrl || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, mtnLogoUrl: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-yellow-500"
-                                    placeholder="https://example.com/mtn-logo.png"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      MTN Logo URL
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.mtnLogoUrl || ""}
+                                      onChange={(e) => setSiteConfig({ ...siteConfig, mtnLogoUrl: e.target.value })}
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-yellow-500"
+                                      placeholder="https://example.com/mtn-logo.png"
+                                    />
+                                  </Field>
                                 </div>
                               </div>
                             </div>
@@ -3243,44 +2901,50 @@ export default function AdminView() {
                               </h4>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Receiver Phone
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.airtelReceiverPhone || ""}
-                                    onChange={(e) =>
-                                      setSiteConfig({ ...siteConfig, airtelReceiverPhone: e.target.value })
-                                    }
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-rose-500"
-                                    placeholder="e.g. 0701234567"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Receiver Phone
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.airtelReceiverPhone || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, airtelReceiverPhone: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-rose-500"
+                                      placeholder="e.g. 0701234567"
+                                    />
+                                  </Field>
                                 </div>
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Account Name
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.airtelReceiverName || ""}
-                                    onChange={(e) =>
-                                      setSiteConfig({ ...siteConfig, airtelReceiverName: e.target.value })
-                                    }
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-rose-500"
-                                    placeholder="e.g. SYSTEM NODE AIRTEL"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Account Name
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.airtelReceiverName || ""}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, airtelReceiverName: e.target.value })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-rose-500"
+                                      placeholder="e.g. SYSTEM NODE AIRTEL"
+                                    />
+                                  </Field>
                                 </div>
                                 <div className="space-y-2 col-span-1 sm:col-span-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Airtel Logo URL
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.airtelLogoUrl || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, airtelLogoUrl: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-rose-500"
-                                    placeholder="https://example.com/airtel-logo.png"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Airtel Logo URL
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.airtelLogoUrl || ""}
+                                      onChange={(e) => setSiteConfig({ ...siteConfig, airtelLogoUrl: e.target.value })}
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-rose-500"
+                                      placeholder="https://example.com/airtel-logo.png"
+                                    />
+                                  </Field>
                                 </div>
                               </div>
                             </div>
@@ -3292,48 +2956,56 @@ export default function AdminView() {
                               </h4>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-2 col-span-1 sm:col-span-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Wallet Address
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.usdtAddress || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, usdtAddress: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-teal-500"
-                                    placeholder="e.g. T..."
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Wallet Address
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.usdtAddress || ""}
+                                      onChange={(e) => setSiteConfig({ ...siteConfig, usdtAddress: e.target.value })}
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-teal-500"
+                                      placeholder="e.g. T..."
+                                    />
+                                  </Field>
                                 </div>
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    Network Type
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={siteConfig.usdtNetwork || ""}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, usdtNetwork: e.target.value })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-teal-500"
-                                    placeholder="e.g. TRC20"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      Network Type
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      value={siteConfig.usdtNetwork || ""}
+                                      onChange={(e) => setSiteConfig({ ...siteConfig, usdtNetwork: e.target.value })}
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-teal-500"
+                                      placeholder="e.g. TRC20"
+                                    />
+                                  </Field>
                                 </div>
                                 <div className="space-y-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
-                                    USDT to {currency} Rate
-                                  </label>
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    value={siteConfig.usdtRate || 3700}
-                                    onChange={(e) => setSiteConfig({ ...siteConfig, usdtRate: Number(e.target.value) })}
-                                    className="theme-input w-full px-4 py-3 text-sm focus:border-teal-500"
-                                    placeholder="e.g. 3700"
-                                  />
+                                  <Field>
+                                    <FieldLabel className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                      USDT to {currency} Rate
+                                    </FieldLabel>
+                                    <Input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={String(siteConfig.usdtRate || 3700)}
+                                      onChange={(e) =>
+                                        setSiteConfig({ ...siteConfig, usdtRate: Number(e.target.value) })
+                                      }
+                                      className="theme-input w-full px-4 py-3 text-sm focus:border-teal-500"
+                                      placeholder="e.g. 3700"
+                                    />
+                                  </Field>
                                 </div>
-                                <div className="space-y-2 col-span-1 sm:col-span-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                <Field name="usdt-logo-url" className="col-span-1 space-y-2 sm:col-span-2">
+                                  <FieldLabel className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
                                     USDT Logo URL (For USDT contexts)
-                                  </label>
+                                  </FieldLabel>
                                   <div className="flex gap-4 items-center">
-                                    <input
+                                    <Input
                                       type="text"
                                       value={siteConfig.usdtLogoUrl || ""}
                                       onChange={(e) => setSiteConfig({ ...siteConfig, usdtLogoUrl: e.target.value })}
@@ -3360,13 +3032,13 @@ export default function AdminView() {
                                       )}
                                     </div>
                                   </div>
-                                </div>
-                                <div className="space-y-2 col-span-1 sm:col-span-2">
-                                  <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider block">
+                                </Field>
+                                <Field name="usdt-qr-url" className="col-span-1 space-y-2 sm:col-span-2">
+                                  <FieldLabel className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
                                     USDT QR Code URL
-                                  </label>
+                                  </FieldLabel>
                                   <div className="flex gap-4 items-center">
-                                    <input
+                                    <Input
                                       type="text"
                                       value={siteConfig.usdtQrUrl || ""}
                                       onChange={(e) => setSiteConfig({ ...siteConfig, usdtQrUrl: e.target.value })}
@@ -3393,30 +3065,474 @@ export default function AdminView() {
                                       )}
                                     </div>
                                   </div>
-                                </div>
+                                </Field>
                               </div>
                             </div>
                           </div>
                         </div>
                       </div>
-                    )}
+                    </TabsPanel>
+                    <TabsPanel value="giftcodes">
+                      <div className="space-y-6 py-4 animate-in fade-in duration-200">
+                        {/* Subtab Header */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div>
+                            <h3 className="text-base font-bold text-[var(--theme-text)] flex items-center gap-2">
+                              <Gift className="w-5 h-5 text-[var(--theme-primary)]" />
+                              Manage Gift Codes
+                            </h3>
+                            <p className="text-xs text-[var(--theme-text)] opacity-70 mt-1">
+                              Generate and distribute bonus gift codes with precise custom expirations.
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            onClick={() => {
+                              setNewGiftCode("");
+                              setNewGiftCodeAmount(5000);
+                              setNewGiftCodeMax(100);
+                              const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+                              setNewGiftCodeExpiryDateTime(d.toISOString().slice(0, 16));
+                              setIsCreateGiftModalOpen(true);
+                            }}
+                            className="btn-3d-primary flex shrink-0 cursor-pointer items-center gap-2 rounded-[var(--theme-radius)] px-4 py-2.5 text-xs font-extrabold text-white shadow-md transition-all active:translate-y-1"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Create Gift Code
+                          </Button>
+                        </div>
 
-                    <div className="flex justify-end sticky bottom-6 z-10 pt-4">
-                      <button
-                        type="submit"
-                        disabled={isLoading}
-                        className="btn-3d-primary text-white px-8 py-3.5 rounded-[var(--theme-radius)] text-sm font-black shadow-xl flex items-center gap-2 transition-all cursor-pointer active:translate-y-1 disabled:opacity-50"
-                      >
-                        {isLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        {/* Gift Code Folders Grid */}
+                        {giftCodesList.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center py-12 px-4 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)] border border-dashed border-[var(--theme-card-border)] text-center">
+                            <Gift className="w-8 h-8 text-[var(--theme-text)] opacity-40 mb-2 stroke-1" />
+                            <p className="text-xs text-[var(--theme-text)] opacity-60">
+                              No active gift folders. Click the button above to launch one.
+                            </p>
+                          </div>
                         ) : (
-                          <Save className="w-4 h-4 text-white" />
+                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                            {giftCodesList.map((gc: any) => {
+                              const isExpired = new Date(gc.expiryDate).getTime() < Date.now();
+                              const isActive = gc.status === "active" && !isExpired;
+                              return (
+                                <motion.button
+                                  key={gc.id}
+                                  type="button"
+                                  aria-label={`View gift code ${gc.code}`}
+                                  onClick={() => {
+                                    setSelectedGiftCode(gc);
+                                    setIsDeleteGiftConfirmOpen(false);
+                                  }}
+                                  whileHover={{ y: -2 }}
+                                  whileTap={{ scale: 0.98 }}
+                                  className="group relative flex min-h-[120px] w-full cursor-pointer flex-col justify-between overflow-hidden rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-4 text-left shadow-md transition-all duration-200 select-none hover:border-[var(--theme-primary)]"
+                                >
+                                  <span className="absolute -top-[1px] left-4 block h-[3px] w-12 rounded-b-md bg-amber-500 shadow-sm transition-colors group-hover:bg-amber-400" />
+
+                                  <span className="flex items-start justify-between">
+                                    <span className="inline-block rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 p-2 backdrop-blur-xl transition-colors group-hover:border-[var(--theme-primary)]">
+                                      <Gift
+                                        className={`h-4 w-4 ${isActive ? "text-[var(--theme-primary)]" : "text-[var(--theme-text)] opacity-40"}`}
+                                      />
+                                    </span>
+                                    <span
+                                      className={`h-2 w-2 rounded-full ${isActive ? "animate-pulse bg-emerald-500" : "bg-rose-500"}`}
+                                    />
+                                  </span>
+
+                                  <span className="mt-3 block">
+                                    <span className="block truncate font-mono text-xs font-bold uppercase tracking-wider text-[var(--theme-text)]">
+                                      {gc.code}
+                                    </span>
+                                    <span className="mt-1.5 flex items-center justify-between gap-1 border-t border-[var(--theme-card-border)] pt-1.5 font-mono text-[12px] text-[var(--theme-text)] opacity-70">
+                                      <span className="flex items-center gap-1">
+                                        <Clock className="h-3 w-3 shrink-0 text-[var(--theme-text)] opacity-50" />
+                                        <span>Timer:</span>
+                                      </span>
+                                      <GiftCountdown expiryDate={gc.expiryDate} />
+                                    </span>
+                                  </span>
+                                </motion.button>
+                              );
+                            })}
+                          </div>
                         )}
-                        Save Configuration
-                      </button>
-                    </div>
+                      </div>
+                    </TabsPanel>
+                    <TabsPanel value="checkin">
+                      <div className="space-y-6 py-4">
+                        <div className="flex flex-col md:flex-row md:gap-12">
+                          <div className="md:w-1/3 mb-6 md:mb-0 shrink-0">
+                            <h3 className="text-sm font-extrabold text-[var(--theme-text)]">Daily Check-in Config</h3>
+                            <p className="text-xs text-[var(--theme-text)] opacity-70 mt-2 leading-relaxed">
+                              Configure the base bonus amount and increment for consecutive daily check-ins.
+                            </p>
+                          </div>
+                          <div className="flex-1 space-y-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <Field name="checkin-base-bonus">
+                                <FieldLabel className="mb-2 block text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider">
+                                  Base Bonus ({currency})
+                                </FieldLabel>
+                                <Input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={String(siteConfig.checkinBaseBonus || "")}
+                                  onChange={(e) =>
+                                    setSiteConfig({ ...siteConfig, checkinBaseBonus: Number(e.target.value) || 0 })
+                                  }
+                                  className="theme-input w-full px-4 py-2.5 text-sm"
+                                />
+                              </Field>
+                              <Field name="checkin-increment">
+                                <FieldLabel className="mb-2 block text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-wider">
+                                  Daily Increment ({currency})
+                                </FieldLabel>
+                                <Input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={String(siteConfig.checkinIncrement || "")}
+                                  onChange={(e) =>
+                                    setSiteConfig({ ...siteConfig, checkinIncrement: Number(e.target.value) || 0 })
+                                  }
+                                  className="theme-input w-full px-4 py-2.5 text-sm"
+                                />
+                              </Field>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </TabsPanel>
+                    {configSubTab !== "giftcodes" && (
+                      <div className="flex justify-end sticky bottom-6 z-10 pt-4">
+                        <Button
+                          type="submit"
+                          disabled={isLoading}
+                          className="btn-3d-primary flex cursor-pointer items-center gap-2 rounded-[var(--theme-radius)] px-8 py-3.5 text-sm font-black text-white shadow-xl transition-all active:translate-y-1 disabled:opacity-50"
+                        >
+                          {isLoading ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-white" />
+                          ) : (
+                            <Save className="h-4 w-4 text-white" />
+                          )}
+                          Save Configuration
+                        </Button>
+                      </div>
+                    )}
                   </form>
-                )}
+                </Tabs>
+                {/* Create Gift Code */}
+                <Dialog
+                  open={isCreateGiftModalOpen}
+                  onOpenChange={(open) => {
+                    if (!open && !isCreatingGiftCode) setIsCreateGiftModalOpen(false);
+                  }}
+                >
+                  <DialogBackdrop className={adminDialogBackdropClass} />
+                  <DialogContent className={`${adminDialogContentClass} max-w-md`}>
+                    <div className="p-6">
+                      <div className="mb-6 flex items-start justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 p-2 text-[var(--theme-primary)] backdrop-blur-xl">
+                            <Gift className="h-5 w-5" />
+                          </div>
+                          <div>
+                            <DialogTitle className="text-sm font-extrabold text-[var(--theme-text)]">
+                              Create Gift Code
+                            </DialogTitle>
+                            <DialogDescription className="mt-0.5 text-[11px] text-[var(--theme-text)] opacity-70">
+                              Define name, values and exact expiration date.
+                            </DialogDescription>
+                          </div>
+                        </div>
+                        <DialogClose
+                          aria-label="Close create gift code dialog"
+                          disabled={isCreatingGiftCode}
+                          className="cursor-pointer rounded-lg p-1 text-[var(--theme-text)] opacity-60 transition-colors hover:bg-[var(--theme-bg)] hover:opacity-100 disabled:opacity-40"
+                        >
+                          <X className="h-4 w-4" />
+                        </DialogClose>
+                      </div>
+
+                      <form onSubmit={handleCreateGiftCode} className="space-y-4">
+                        <Field name="gift-code-name">
+                          <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                            Code Name
+                          </FieldLabel>
+                          <Input
+                            type="text"
+                            value={newGiftCode}
+                            onChange={(e) => setNewGiftCode(e.target.value)}
+                            placeholder="e.g. SPECIAL777"
+                            required
+                            disabled={isCreatingGiftCode}
+                            className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 font-mono text-sm uppercase text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                          />
+                        </Field>
+
+                        <div className="grid grid-cols-2 gap-4">
+                          <Field name="gift-code-amount">
+                            <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                              Reward Amount ({currency})
+                            </FieldLabel>
+                            <Input
+                              type="text"
+                              inputMode="decimal"
+                              value={String(newGiftCodeAmount)}
+                              onChange={(e) => setNewGiftCodeAmount(Number(e.target.value))}
+                              required
+                              disabled={isCreatingGiftCode}
+                              className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                            />
+                          </Field>
+                          <Field name="gift-code-max">
+                            <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                              Max Claims
+                            </FieldLabel>
+                            <Input
+                              type="text"
+                              inputMode="decimal"
+                              value={String(newGiftCodeMax)}
+                              onChange={(e) => setNewGiftCodeMax(Number(e.target.value))}
+                              required
+                              disabled={isCreatingGiftCode}
+                              className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                            />
+                          </Field>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="gift-code-expiry"
+                            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80"
+                          >
+                            <Calendar className="h-3.5 w-3.5 text-[var(--theme-primary)]" />
+                            Expiration Date &amp; Time
+                          </label>
+                          <input
+                            id="gift-code-expiry"
+                            type="datetime-local"
+                            value={newGiftCodeExpiryDateTime}
+                            onChange={(e) => setNewGiftCodeExpiryDateTime(e.target.value)}
+                            required
+                            disabled={isCreatingGiftCode}
+                            className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                          />
+                        </div>
+
+                        <div className="mt-6 flex justify-end gap-3 border-t border-[var(--theme-card-border)] pt-4">
+                          <Button
+                            type="button"
+                            onClick={() => setIsCreateGiftModalOpen(false)}
+                            disabled={isCreatingGiftCode}
+                            className="cursor-pointer px-4 py-2 text-xs font-bold text-[var(--theme-text)] opacity-70 transition-colors hover:opacity-100 disabled:opacity-50"
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="submit"
+                            disabled={isCreatingGiftCode}
+                            className="btn-3d-primary flex cursor-pointer items-center gap-2 rounded-[var(--theme-radius)] px-5 py-2.5 text-xs font-extrabold text-white shadow-md transition-all active:translate-y-1 disabled:opacity-50"
+                          >
+                            {isCreatingGiftCode ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Creating...
+                              </>
+                            ) : (
+                              "Deploy Code"
+                            )}
+                          </Button>
+                        </div>
+                      </form>
+                    </div>
+                  </DialogContent>
+                </Dialog>
+
+                {/* View Gift Code Details */}
+                <Dialog
+                  open={Boolean(selectedGiftCode)}
+                  onOpenChange={(open) => {
+                    if (!open && !isDeletingGiftCode) {
+                      setSelectedGiftCode(null);
+                      setIsDeleteGiftConfirmOpen(false);
+                    }
+                  }}
+                >
+                  <DialogBackdrop className={adminDialogBackdropClass} />
+                  <DialogContent className={`${adminDialogContentClass} max-w-md`}>
+                    <div className="p-6">
+                      <div className="mb-5 flex items-start justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 p-2 text-[var(--theme-primary)] backdrop-blur-xl">
+                            <Folder className="h-5 w-5 fill-[var(--theme-primary)]/10" />
+                          </div>
+                          <div>
+                            <DialogTitle className="flex items-center gap-1.5 font-mono text-sm font-bold uppercase tracking-wider text-[var(--theme-text)]">
+                              {selectedGiftCode?.code ?? ""}
+                            </DialogTitle>
+                            <DialogDescription className="sr-only">
+                              Gift code details, claims and deletion controls
+                            </DialogDescription>
+                          </div>
+                        </div>
+                        <DialogClose
+                          aria-label="Close gift code details"
+                          disabled={isDeletingGiftCode}
+                          className="cursor-pointer rounded-lg p-1 text-[var(--theme-text)] opacity-60 transition-colors hover:bg-[var(--theme-bg)] hover:opacity-100 disabled:opacity-40"
+                        >
+                          <X className="h-4 w-4" />
+                        </DialogClose>
+                      </div>
+
+                      {selectedGiftCode && (
+                        <div className="space-y-4">
+                          <div className="flex items-center justify-between rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/55 bg-[var(--theme-card-bg)]/90 p-2.5 backdrop-blur-xl">
+                            <span className="pl-1 font-mono text-xs font-bold text-[var(--theme-text)]">
+                              {selectedGiftCode.code}
+                            </span>
+                            <Tooltip>
+                              <TooltipTrigger
+                                aria-label="Copy gift code"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(selectedGiftCode.code);
+                                  toast.success("Code copied to clipboard!");
+                                }}
+                                className="cursor-pointer rounded-lg p-1.5 text-[var(--theme-text)] opacity-70 transition-all hover:bg-[var(--theme-card-bg)] hover:opacity-100"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </TooltipTrigger>
+                              <TooltipContent className="z-[120]">Copy code</TooltipContent>
+                            </Tooltip>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/30 bg-[var(--theme-card-bg)]/90 p-3 backdrop-blur-xl">
+                              <span className="mb-0.5 block text-[12px] text-[var(--theme-text)] opacity-60">
+                                Bonus Amount
+                              </span>
+                              <span className="text-sm font-bold text-[var(--theme-text)]">
+                                {formatCurrency(selectedGiftCode.amount)}
+                              </span>
+                            </div>
+                            <div className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/30 bg-[var(--theme-card-bg)]/90 p-3 backdrop-blur-xl">
+                              <span className="mb-0.5 block text-[12px] text-[var(--theme-text)] opacity-60">
+                                Folder Status
+                              </span>
+                              <span
+                                className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[12px] font-bold uppercase ${
+                                  selectedGiftCode.status === "active" &&
+                                  new Date(selectedGiftCode.expiryDate).getTime() > Date.now()
+                                    ? "border border-emerald-500/20 bg-emerald-500/10 text-emerald-500"
+                                    : "border border-rose-500/20 bg-rose-500/10 text-rose-500"
+                                }`}
+                              >
+                                {selectedGiftCode.status === "active" &&
+                                new Date(selectedGiftCode.expiryDate).getTime() > Date.now()
+                                  ? "active"
+                                  : "expired"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/40 bg-[var(--theme-bg)] p-3.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-medium text-[var(--theme-text)] opacity-70">Time Remaining:</span>
+                              <GiftCountdown expiryDate={selectedGiftCode.expiryDate} />
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/30 bg-[var(--theme-card-bg)]/90 p-3.5 backdrop-blur-xl">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-[var(--theme-text)] opacity-70">Claims Redeemed</span>
+                              <span className="font-mono font-semibold text-[var(--theme-text)]">
+                                {selectedGiftCode.currentRedemptions} / {selectedGiftCode.maxRedemptions}
+                              </span>
+                            </div>
+                            <div
+                              role="progressbar"
+                              aria-label="Claims redeemed"
+                              aria-valuemin={0}
+                              aria-valuemax={selectedGiftCode.maxRedemptions || undefined}
+                              aria-valuenow={selectedGiftCode.currentRedemptions || 0}
+                              className="h-1.5 w-full overflow-hidden rounded-full border border-[var(--theme-card-border)]/20 bg-[var(--theme-card-bg)]"
+                            >
+                              <div
+                                className="h-full bg-[var(--theme-primary)] transition-all duration-300"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    (selectedGiftCode.currentRedemptions / selectedGiftCode.maxRedemptions) * 100
+                                  )}%`
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)]/30 bg-[var(--theme-bg)] p-3">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="text-[var(--theme-text)] opacity-50">Scheduled Expiry:</span>
+                              <span className="font-mono font-medium text-[var(--theme-text)]">
+                                {new Date(selectedGiftCode.expiryDate).toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="mt-6 border-t border-[var(--theme-card-border)] pt-4">
+                            {isDeleteGiftConfirmOpen ? (
+                              <div className="space-y-3 rounded-[var(--theme-radius)] border border-rose-500/25 bg-rose-500/10 p-3.5">
+                                <p className="text-xs font-medium leading-relaxed text-rose-500">
+                                  Are you absolutely sure? This will delete the gift code permanently and end any future
+                                  claims.
+                                </p>
+                                <div className="flex justify-end gap-2.5">
+                                  <Button
+                                    type="button"
+                                    disabled={isDeletingGiftCode}
+                                    onClick={() => setIsDeleteGiftConfirmOpen(false)}
+                                    className="theme-btn-secondary cursor-pointer px-3 py-1.5 text-xs"
+                                  >
+                                    Cancel
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    disabled={isDeletingGiftCode}
+                                    onClick={() => void handleDeleteGiftCode(selectedGiftCode.id)}
+                                    className="flex cursor-pointer items-center gap-1.5 rounded-[var(--theme-radius)] bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-rose-600 disabled:opacity-50"
+                                  >
+                                    {isDeletingGiftCode ? (
+                                      <>
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                        Deleting...
+                                      </>
+                                    ) : (
+                                      "Confirm Delete"
+                                    )}
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between">
+                                <span className="text-[12px] text-[var(--theme-text)] opacity-50">
+                                  Deleted codes cannot be redeemed.
+                                </span>
+                                <Button
+                                  type="button"
+                                  onClick={() => setIsDeleteGiftConfirmOpen(true)}
+                                  className="flex cursor-pointer items-center gap-1.5 rounded-[var(--theme-radius)] border border-rose-500/25 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-500 transition-colors hover:bg-rose-500/25"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Delete Gift Code
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </div>
             )}
 
@@ -3432,65 +3548,63 @@ export default function AdminView() {
                   </div>
 
                   <div className="space-y-4">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-[var(--theme-text)] opacity-70 uppercase tracking-widest block">
-                        Role
-                      </label>
-                      <input
+                    <Field name="admin-role" disabled>
+                      <FieldLabel className={`${adminFieldLabelClass} tracking-widest`}>Role</FieldLabel>
+                      <Input
                         type="text"
                         disabled
                         value="System Administrator"
-                        className="theme-input w-full px-4 py-3 text-sm text-[var(--theme-text)] opacity-50 font-sans cursor-not-allowed"
+                        className="theme-input w-full cursor-not-allowed px-4 py-3 font-sans text-sm text-[var(--theme-text)] opacity-50"
                       />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-widest block">
-                        Admin Username
-                      </label>
-                      <input
+                    </Field>
+                    <Field name="admin-username">
+                      <FieldLabel className={`${adminFieldLabelClass} tracking-widest`}>Admin Username</FieldLabel>
+                      <Input
                         type="text"
+                        autoComplete="username"
                         value={siteConfig.adminUsername}
                         onChange={(e) => setSiteConfig({ ...siteConfig, adminUsername: e.target.value })}
-                        className="theme-input w-full px-4 py-3 text-sm font-sans"
+                        className="theme-input w-full px-4 py-3 font-sans text-sm"
                       />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-widest block">
-                        Admin Phone Number
-                      </label>
-                      <input
+                    </Field>
+                    <Field name="admin-phone-profile">
+                      <FieldLabel className={`${adminFieldLabelClass} tracking-widest`}>Admin Phone Number</FieldLabel>
+                      <Input
                         type="text"
+                        inputMode="tel"
+                        autoComplete="tel"
                         value={siteConfig.adminPhone}
                         onChange={(e) => setSiteConfig({ ...siteConfig, adminPhone: e.target.value })}
-                        className="theme-input w-full px-4 py-3 text-sm font-mono"
+                        className="theme-input w-full px-4 py-3 font-mono text-sm"
                       />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-[var(--theme-text)] opacity-80 uppercase tracking-widest block">
-                        Admin Password
-                      </label>
-                      <input
+                    </Field>
+                    <Field name="admin-pass-profile">
+                      <FieldLabel className={`${adminFieldLabelClass} tracking-widest`}>Admin Password</FieldLabel>
+                      <Input
                         type="password"
+                        autoComplete="current-password"
                         value={siteConfig.adminPass}
                         onChange={(e) => setSiteConfig({ ...siteConfig, adminPass: e.target.value })}
-                        className="theme-input w-full px-4 py-3 text-sm font-mono"
+                        className="theme-input w-full px-4 py-3 font-mono text-sm"
                       />
-                    </div>
+                    </Field>
                   </div>
 
+                  <Separator className="bg-[var(--theme-card-border)]" />
+
                   <div className="flex justify-start pt-2">
-                    <button
+                    <Button
                       type="submit"
                       disabled={isLoading}
-                      className="btn-3d-primary text-white px-8 py-3.5 rounded-[var(--theme-radius)] text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer active:translate-y-1 disabled:opacity-50"
+                      className="btn-3d-primary flex cursor-pointer items-center gap-2 rounded-[var(--theme-radius)] px-8 py-3.5 text-xs font-black uppercase tracking-wider text-white transition-all active:translate-y-1 disabled:opacity-50"
                     >
                       {isLoading ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        <Loader2 className="h-4 w-4 animate-spin text-white" />
                       ) : (
-                        <Save className="w-4 h-4 text-white" />
+                        <Save className="h-4 w-4 text-white" />
                       )}
                       Save Profile Settings
-                    </button>
+                    </Button>
                   </div>
                 </form>
               </div>
@@ -3499,396 +3613,353 @@ export default function AdminView() {
         </div>
       </main>
 
-      {/* Editor Modals */}
-      <AnimatePresence>
-        {isCreatingAnnx && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+      {/* Announcement editor */}
+      <Dialog
+        open={isCreatingAnnx}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsCreatingAnnx(false);
+            setEditingAnnx(null);
+          }
+        }}
+      >
+        <DialogBackdrop className={adminDialogBackdropClass} />
+        <DialogContent className={`${adminDialogContentClass} max-w-lg`}>
+          <div className="flex items-center justify-between border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <DialogTitle className="text-lg font-extrabold text-[var(--theme-text)]">
+              {editingAnnx
+                ? editingAnnx.category === "news"
+                  ? "Edit News Item"
+                  : "Edit Announcement"
+                : annCategory === "news"
+                  ? "Create News Item"
+                  : "Create Announcement"}
+            </DialogTitle>
+            <DialogClose
+              aria-label="Close announcement editor"
+              className="cursor-pointer text-[var(--theme-text)] opacity-60 transition-colors hover:opacity-100"
+            >
+              <X className="h-5 w-5" />
+            </DialogClose>
+          </div>
+          <form id="ann-form" onSubmit={handleSaveAnnouncement} className="space-y-4 p-6">
+            <Field name="ann-title">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Title
+              </FieldLabel>
+              <Input
+                type="text"
+                required
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3.5 py-2.5 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                placeholder="e.g. System Maintenance"
+              />
+            </Field>
+            <Field name="ann-message">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Message
+              </FieldLabel>
+              <Textarea
+                required
+                value={annMessage}
+                onChange={(e) => setAnnMessage(e.target.value)}
+                rows={4}
+                className="w-full resize-none rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3.5 py-2.5 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                placeholder="Details of the announcement..."
+              />
+            </Field>
+            <Field name="ann-category">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Category
+              </FieldLabel>
+              <Select
+                items={ANN_CATEGORY_OPTIONS}
+                value={annCategory}
+                onValueChange={(value) => {
+                  if (value) setAnnCategory(value);
+                }}
+              >
+                <SelectTrigger className="flex h-10 w-full items-center justify-between gap-2 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3.5 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl focus:border-[var(--theme-primary)]">
+                  <SelectValue placeholder="Announcement (Alerts)" />
+                  <ChevronDown className="h-4 w-4 opacity-60" />
+                </SelectTrigger>
+                <SelectContent className={adminSelectContentClass}>
+                  {ANN_CATEGORY_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value} className={adminSelectItemClass}>
+                      {option.label}
+                      <SelectItemIndicator>
+                        <Check className="h-3.5 w-3.5" />
+                      </SelectItemIndicator>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            {annCategory === "news" && (
+              <>
+                <Field name="ann-image-url">
+                  <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                    Image URL (For News)
+                  </FieldLabel>
+                  <Input
+                    type="url"
+                    value={annImageUrl}
+                    onChange={(e) => setAnnImageUrl(e.target.value)}
+                    className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3.5 py-2.5 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                    placeholder="https://images.unsplash.com/..."
+                  />
+                </Field>
+                <Field name="ann-tag">
+                  <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                    Tag (For News)
+                  </FieldLabel>
+                  <Input
+                    type="text"
+                    value={annTag}
+                    onChange={(e) => setAnnTag(e.target.value)}
+                    className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3.5 py-2.5 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                    placeholder="e.g. GRID OPTIMIZATION"
+                  />
+                </Field>
+                <Field name="ann-alert-users" className="flex flex-row items-center gap-2 pb-1 pt-1">
+                  <Checkbox
+                    aria-label="Alert Users (Broadcast to User Alerts history)"
+                    checked={annAlertUsers}
+                    onCheckedChange={(checked) => setAnnAlertUsers(checked === true)}
+                    className="grid h-4 w-4 shrink-0 place-items-center rounded border border-[var(--theme-card-border)] bg-[var(--theme-bg)] text-[var(--theme-primary)] data-[checked]:bg-[var(--theme-primary)] data-[checked]:text-white"
+                  >
+                    <CheckboxIndicator>
+                      <Check className="h-3 w-3" />
+                    </CheckboxIndicator>
+                  </Checkbox>
+                  <FieldLabel className="cursor-pointer select-none text-xs font-bold text-[var(--theme-text)] opacity-80">
+                    Alert Users (Broadcast to User Alerts history)
+                  </FieldLabel>
+                </Field>
+              </>
+            )}
+            <Field name="ann-link">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Read More URL (optional)
+              </FieldLabel>
+              <Input
+                type="url"
+                value={annLink}
+                onChange={(e) => setAnnLink(e.target.value)}
+                className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3.5 py-2.5 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl transition-colors focus:border-[var(--theme-primary)]"
+                placeholder="https://..."
+              />
+            </Field>
+          </form>
+          <div className="flex shrink-0 justify-end gap-3 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <DialogClose className="cursor-pointer px-4 py-2 text-sm font-bold text-[var(--theme-text)] opacity-70 transition-colors hover:opacity-100">
+              Cancel
+            </DialogClose>
+            <Button
+              type="submit"
+              form="ann-form"
+              disabled={isLoading}
+              className="btn-3d-primary flex cursor-pointer items-center gap-2 rounded-[var(--theme-radius)] px-6 py-2.5 text-xs font-extrabold text-white shadow-md transition-all active:translate-y-1 disabled:opacity-50"
+            >
+              {isLoading ? <Loader className="h-4 w-4 animate-spin" /> : editingAnnx ? "Save Changes" : "Publish"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(userToOverride)}
+        onOpenChange={(open) => {
+          if (!open) setUserToOverride(null);
+        }}
+      >
+        <DialogBackdrop className={adminDialogBackdropClass} />
+        <DialogContent className={`${adminDialogContentClass} max-w-sm`}>
+          <div className="flex items-center justify-between border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <div>
+              <DialogTitle className="text-lg font-extrabold text-[var(--theme-text)]">Reset User Password</DialogTitle>
+              <DialogDescription className="mt-1 text-xs text-[var(--theme-text)] opacity-70">
+                For {userToOverride?.phone ?? ""}
+              </DialogDescription>
+            </div>
+            <DialogClose
+              aria-label="Close reset password dialog"
+              className="cursor-pointer text-[var(--theme-text)] opacity-60 transition-colors hover:opacity-100"
+            >
+              <X className="h-5 w-5" />
+            </DialogClose>
+          </div>
+          <form id="pass-form" onSubmit={handleOverrideUserPassword} className="space-y-4 p-6">
+            <Field name="new-override-password">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                New Password
+              </FieldLabel>
+              <Input
+                type="text"
+                required
+                value={newOverridePassword}
+                onChange={(e) => setNewOverridePassword(e.target.value)}
+                className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl focus:border-[var(--theme-primary)]"
+                placeholder="e.g. 123456"
+              />
+            </Field>
+          </form>
+          <div className="flex shrink-0 justify-end gap-3 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <DialogClose className="cursor-pointer px-4 py-2 text-sm font-medium text-[var(--theme-text)] opacity-70 transition-colors hover:opacity-100">
+              Cancel
+            </DialogClose>
+            <Button
+              type="submit"
+              form="pass-form"
+              disabled={isLoading}
+              className="btn-3d-primary cursor-pointer rounded-[var(--theme-radius)] px-5 py-2.5 text-sm font-black text-white shadow-md transition-all active:translate-y-1 disabled:opacity-50"
+            >
+              Update Password
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(userToAdjust)}
+        onOpenChange={(open) => {
+          if (!open && !isLoading) setUserToAdjust(null);
+        }}
+      >
+        <DialogBackdrop className={adminDialogBackdropClass} />
+        <DialogContent className={`${adminDialogContentClass} max-w-sm`}>
+          <div className="flex items-center justify-between border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <div>
+              <DialogTitle className="text-lg font-extrabold text-[var(--theme-text)]">Edit Balance</DialogTitle>
+              <DialogDescription className="mt-1 text-xs text-[var(--theme-text)] opacity-70">
+                {userToAdjust?.phone ?? ""}
+                {userToAdjust?.username ? ` \u00b7 ${userToAdjust.username}` : ""}
+              </DialogDescription>
+            </div>
+            <DialogClose
+              aria-label="Close edit balance dialog"
+              className="cursor-pointer text-[var(--theme-text)] opacity-60 transition-colors hover:opacity-100"
+            >
+              <X className="h-5 w-5" />
+            </DialogClose>
+          </div>
+          <form id="adjust-balance-form" onSubmit={handleAdjustBalance} className="space-y-4 p-6">
+            <div className="rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2">
+              <div className="text-[10px] font-black uppercase tracking-wider opacity-60">Balance</div>
+              <div className="mt-0.5 text-sm font-extrabold">
+                {userToAdjust ? formatCurrency(Number(userToAdjust.points) || 0) : ""}
+              </div>
+            </div>
+
+            <Field name="adjust-direction">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Direction
+              </FieldLabel>
+              <SegmentedControl
+                value={adjustDirection}
+                onValueChange={(value) => {
+                  if (value === "credit" || value === "debit") setAdjustDirection(value);
+                }}
+                aria-label="Adjustment direction"
+                className="relative flex gap-1 rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40 p-1"
+              >
+                <SegmentedControlIndicator className="rounded-lg bg-[var(--theme-primary)]" />
+                <SegmentedControlItem
+                  value="credit"
+                  className="relative z-10 flex-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--theme-text)] opacity-70 data-[checked]:text-white data-[checked]:opacity-100"
+                >
+                  Credit (+)
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  value="debit"
+                  className="relative z-10 flex-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--theme-text)] opacity-70 data-[checked]:text-white data-[checked]:opacity-100"
+                >
+                  Debit (−)
+                </SegmentedControlItem>
+              </SegmentedControl>
+            </Field>
+
+            <Field name="adjust-amount">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Amount (UGX)
+              </FieldLabel>
+              <Input
+                type="number"
+                step="1"
+                min="1"
+                required
+                value={adjustAmount}
+                onChange={(e) => setAdjustAmount(e.target.value)}
+                className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl focus:border-[var(--theme-primary)]"
+                placeholder="e.g. 5000"
+              />
+            </Field>
+
+            <Field name="adjust-reason">
+              <FieldLabel className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-80">
+                Reason (optional)
+              </FieldLabel>
+              <Input
+                type="text"
+                value={adjustReason}
+                onChange={(e) => setAdjustReason(e.target.value)}
+                maxLength={200}
+                className="w-full rounded-[var(--theme-radius)] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)]/90 px-3 py-2 text-sm text-[var(--theme-text)] outline-none backdrop-blur-xl focus:border-[var(--theme-primary)]"
+                placeholder="Kept in the admin audit trail"
+              />
+            </Field>
+          </form>
+          <div className="flex shrink-0 justify-end gap-3 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <DialogClose className="cursor-pointer px-4 py-2 text-sm font-medium text-[var(--theme-text)] opacity-70 transition-colors hover:opacity-100">
+              Cancel
+            </DialogClose>
+            <Button
+              type="submit"
+              form="adjust-balance-form"
+              disabled={isLoading}
+              className="btn-3d-primary cursor-pointer rounded-[var(--theme-radius)] px-5 py-2.5 text-sm font-black text-white shadow-md transition-all active:translate-y-1 disabled:opacity-50"
+            >
+              {isLoading ? "Applying..." : "Apply Adjustment"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog
+        open={Boolean(confirmDialog)}
+        onOpenChange={(open) => {
+          if (!open && !isLoading) setConfirmDialog(null);
+        }}
+      >
+        <AlertDialogBackdrop className={adminDialogBackdropClass} />
+        <AlertDialogContent className={`${adminDialogContentClass} z-[130] max-w-sm`}>
+          <AlertDialogTitle className="border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4 text-lg font-extrabold text-[var(--theme-text)]">
+            {confirmDialog?.title ?? ""}
+          </AlertDialogTitle>
+          <AlertDialogDescription className="px-6 py-5 text-sm leading-relaxed text-[var(--theme-text)]">
+            {confirmDialog?.message ?? ""}
+          </AlertDialogDescription>
+          <div className="flex shrink-0 justify-end gap-3 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-6 py-4">
+            <AlertDialogClose
+              disabled={isLoading}
+              className="cursor-pointer px-4 py-2 text-sm font-medium text-[var(--theme-text)] opacity-70 transition-colors hover:opacity-100 disabled:opacity-50"
+            >
+              Cancel
+            </AlertDialogClose>
+            <Button
+              type="button"
+              disabled={isLoading || !confirmDialog}
               onClick={() => {
-                setIsCreatingAnnx(false);
-                setEditingAnnx(null);
+                if (confirmDialog) void confirmDialog.onConfirm();
               }}
-            />
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              className="relative w-full max-w-lg bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] shadow-2xl overflow-hidden flex flex-col"
+              className="btn-3d-primary flex cursor-pointer items-center gap-2 rounded-[var(--theme-radius)] px-5 py-2.5 text-sm font-black text-white transition-all active:translate-y-1 disabled:opacity-50"
             >
-              <div className="px-6 py-4 border-b border-[var(--theme-card-border)] flex justify-between items-center bg-[var(--theme-bg)]">
-                <h3 className="text-lg font-extrabold text-[var(--theme-text)]">
-                  {editingAnnx
-                    ? editingAnnx.category === "news"
-                      ? "Edit News Item"
-                      : "Edit Announcement"
-                    : annCategory === "news"
-                      ? "Create News Item"
-                      : "Create Announcement"}
-                </h3>
-                <button
-                  onClick={() => {
-                    setIsCreatingAnnx(false);
-                    setEditingAnnx(null);
-                  }}
-                  className="text-[var(--theme-text)] opacity-60 hover:opacity-100 transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-6">
-                <form id="ann-form" onSubmit={handleSaveAnnouncement} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-[var(--theme-text)] opacity-80 font-bold uppercase tracking-wider block">
-                      Title
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={annTitle}
-                      onChange={(e) => setAnnTitle(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
-                      placeholder="e.g. System Maintenance"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-[var(--theme-text)] opacity-80 font-bold uppercase tracking-wider block">
-                      Message
-                    </label>
-                    <textarea
-                      required
-                      value={annMessage}
-                      onChange={(e) => setAnnMessage(e.target.value)}
-                      rows={4}
-                      className="w-full px-3.5 py-2.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors resize-none"
-                      placeholder="Details of the announcement..."
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-[var(--theme-text)] opacity-80 font-bold uppercase tracking-wider block">
-                      Category
-                    </label>
-                    <select
-                      value={annCategory}
-                      onChange={(e) => setAnnCategory(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
-                    >
-                      <option value="announcement">Announcement (Alerts)</option>
-                      <option value="news">News (Dashboard Carousel)</option>
-                    </select>
-                  </div>
-                  {annCategory === "news" && (
-                    <>
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-[var(--theme-text)] opacity-80 font-bold uppercase tracking-wider block">
-                          Image URL (For News)
-                        </label>
-                        <input
-                          type="url"
-                          value={annImageUrl}
-                          onChange={(e) => setAnnImageUrl(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
-                          placeholder="https://images.unsplash.com/..."
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-[var(--theme-text)] opacity-80 font-bold uppercase tracking-wider block">
-                          Tag (For News)
-                        </label>
-                        <input
-                          type="text"
-                          value={annTag}
-                          onChange={(e) => setAnnTag(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
-                          placeholder="e.g. GRID OPTIMIZATION"
-                        />
-                      </div>
-                      <div className="flex items-center gap-2 pt-1 pb-1">
-                        <input
-                          type="checkbox"
-                          id="alert-users-news"
-                          checked={annAlertUsers}
-                          onChange={(e) => setAnnAlertUsers(e.target.checked)}
-                          className="w-4 h-4 rounded bg-[var(--theme-bg)] border-[var(--theme-card-border)] text-[var(--theme-primary)] focus:ring-0 focus:ring-offset-0"
-                        />
-                        <label
-                          htmlFor="alert-users-news"
-                          className="text-xs text-[var(--theme-text)] opacity-80 font-bold cursor-pointer select-none"
-                        >
-                          Alert Users (Broadcast to User Alerts history)
-                        </label>
-                      </div>
-                    </>
-                  )}
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-[var(--theme-text)] opacity-80 font-bold uppercase tracking-wider block">
-                      Read More URL (optional)
-                    </label>
-                    <input
-                      type="url"
-                      value={annLink}
-                      onChange={(e) => setAnnLink(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)] transition-colors"
-                      placeholder="https://..."
-                    />
-                  </div>
-                </form>
-              </div>
-              <div className="px-6 py-4 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] flex justify-end gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsCreatingAnnx(false);
-                    setEditingAnnx(null);
-                  }}
-                  className="px-4 py-2 text-[var(--theme-text)] opacity-70 hover:opacity-100 text-sm font-bold transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  form="ann-form"
-                  disabled={isLoading}
-                  className="btn-3d-primary text-white font-extrabold text-xs px-6 py-2.5 rounded-[var(--theme-radius)] transition-all shadow-md active:translate-y-1 cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                >
-                  {isLoading ? <Loader className="w-4 h-4 animate-spin" /> : editingAnnx ? "Save Changes" : "Publish"}
-                </button>
-              </div>
-            </motion.div>
+              {isLoading ? <Loader className="h-4 w-4 animate-spin text-white" /> : "Confirm"}
+            </Button>
           </div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {userToOverride && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
-              onClick={() => setUserToOverride(null)}
-            />
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              className="relative w-full max-w-sm bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] shadow-2xl overflow-hidden"
-            >
-              <div className="px-6 py-4 border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)] flex justify-between items-center">
-                <div>
-                  <h3 className="text-lg font-extrabold text-[var(--theme-text)]">Reset User Password</h3>
-                  <p className="text-xs text-[var(--theme-text)] opacity-70 mt-1">For {userToOverride.phone}</p>
-                </div>
-                <button
-                  onClick={() => setUserToOverride(null)}
-                  className="text-[var(--theme-text)] opacity-60 hover:opacity-100 transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-6">
-                <form id="pass-form" onSubmit={handleOverrideUserPassword} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs text-[var(--theme-text)] font-bold opacity-80 uppercase tracking-wider block">
-                      New Password
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newOverridePassword}
-                      onChange={(e) => setNewOverridePassword(e.target.value)}
-                      className="w-full px-3 py-2 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)]"
-                      placeholder="e.g. 123456"
-                    />
-                  </div>
-                </form>
-              </div>
-              <div className="px-6 py-4 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] flex justify-end gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setUserToOverride(null)}
-                  className="px-4 py-2 text-[var(--theme-text)] opacity-70 hover:opacity-100 text-sm font-medium transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  form="pass-form"
-                  disabled={isLoading}
-                  className="btn-3d-primary text-white px-5 py-2.5 rounded-[var(--theme-radius)] text-sm font-black transition-all shadow-md active:translate-y-1 cursor-pointer disabled:opacity-50"
-                >
-                  Update Password
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-
-        {userToAdjust &&
-          (() => {
-            const withdrawable = Number(userToAdjust.points) || 0;
-            const selectedBalance = withdrawable;
-            return (
-              <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
-                  onClick={() => !isLoading && setUserToAdjust(null)}
-                />
-                <motion.div
-                  initial={{ scale: 0.95, opacity: 0, y: 10 }}
-                  animate={{ scale: 1, opacity: 1, y: 0 }}
-                  exit={{ scale: 0.95, opacity: 0, y: 10 }}
-                  className="relative w-full max-w-sm bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] shadow-2xl overflow-hidden"
-                >
-                  <div className="px-6 py-4 border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)] flex justify-between items-center">
-                    <div>
-                      <h3 className="text-lg font-extrabold text-[var(--theme-text)]">Edit Balance</h3>
-                      <p className="text-xs text-[var(--theme-text)] opacity-70 mt-1">
-                        {userToAdjust.phone}
-                        {userToAdjust.username ? ` · ${userToAdjust.username}` : ""}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setUserToAdjust(null)}
-                      className="text-[var(--theme-text)] opacity-60 hover:opacity-100 transition-colors cursor-pointer"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <div className="p-6">
-                    <form id="adjust-balance-form" onSubmit={handleAdjustBalance} className="space-y-4">
-                      <div className="px-3 py-2 rounded-[var(--theme-radius)] bg-[var(--theme-card-bg)]/90 border border-[var(--theme-card-border)]">
-                        <div className="text-[10px] font-black uppercase tracking-wider opacity-60">Balance</div>
-                        <div className="text-sm font-extrabold mt-0.5">{formatCurrency(selectedBalance)}</div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-[var(--theme-text)] font-bold opacity-80 uppercase tracking-wider block">
-                          Direction
-                        </label>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setAdjustDirection("credit")}
-                            className={`flex-1 px-3 py-2 rounded-[var(--theme-radius)] text-sm font-bold border transition-colors cursor-pointer ${adjustDirection === "credit" ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-400" : "bg-[var(--theme-card-bg)]/90 border-[var(--theme-card-border)] opacity-70 hover:opacity-100"}`}
-                          >
-                            Credit (+)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setAdjustDirection("debit")}
-                            className={`flex-1 px-3 py-2 rounded-[var(--theme-radius)] text-sm font-bold border transition-colors cursor-pointer ${adjustDirection === "debit" ? "bg-rose-500/15 border-rose-500/50 text-rose-400" : "bg-[var(--theme-card-bg)]/90 border-[var(--theme-card-border)] opacity-70 hover:opacity-100"}`}
-                          >
-                            Debit (−)
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-[var(--theme-text)] font-bold opacity-80 uppercase tracking-wider block">
-                          Amount (UGX)
-                        </label>
-                        <input
-                          type="number"
-                          step="1"
-                          min="1"
-                          required
-                          value={adjustAmount}
-                          onChange={(e) => setAdjustAmount(e.target.value)}
-                          className="w-full px-3 py-2 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)]"
-                          placeholder="e.g. 5000"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-[var(--theme-text)] font-bold opacity-80 uppercase tracking-wider block">
-                          Reason (optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={adjustReason}
-                          onChange={(e) => setAdjustReason(e.target.value)}
-                          maxLength={200}
-                          className="w-full px-3 py-2 bg-[var(--theme-card-bg)]/90 backdrop-blur-xl border border-[var(--theme-card-border)] rounded-[var(--theme-radius)] text-[var(--theme-text)] text-sm outline-none focus:border-[var(--theme-primary)]"
-                          placeholder="Kept in the admin audit trail"
-                        />
-                      </div>
-                    </form>
-                  </div>
-                  <div className="px-6 py-4 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] flex justify-end gap-3 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setUserToAdjust(null)}
-                      disabled={isLoading}
-                      className="px-4 py-2 text-[var(--theme-text)] opacity-70 hover:opacity-100 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      form="adjust-balance-form"
-                      disabled={isLoading}
-                      className="btn-3d-primary text-white px-5 py-2.5 rounded-[var(--theme-radius)] text-sm font-black transition-all shadow-md active:translate-y-1 cursor-pointer disabled:opacity-50"
-                    >
-                      {isLoading ? "Applying..." : "Apply Adjustment"}
-                    </button>
-                  </div>
-                </motion.div>
-              </div>
-            );
-          })()}
-      </AnimatePresence>
-
-      {/* Confirmation Dialog */}
-      <AnimatePresence>
-        {confirmDialog && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
-              onClick={() => !isLoading && setConfirmDialog(null)}
-            />
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              className="relative w-full max-w-sm bg-[var(--theme-card-bg)] border border-[var(--theme-card-border)] text-[var(--theme-text)] rounded-[var(--theme-radius)] shadow-2xl overflow-hidden"
-            >
-              <div className="px-6 py-4 border-b border-[var(--theme-card-border)] bg-[var(--theme-bg)]">
-                <h3 className="text-lg font-extrabold text-[var(--theme-text)]">{confirmDialog.title}</h3>
-              </div>
-              <div className="p-6 text-sm text-[var(--theme-text)] leading-relaxed">{confirmDialog.message}</div>
-              <div className="px-6 py-4 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] flex justify-end gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setConfirmDialog(null)}
-                  disabled={isLoading}
-                  className="px-4 py-2 text-[var(--theme-text)] opacity-70 hover:opacity-100 text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => confirmDialog.onConfirm()}
-                  disabled={isLoading}
-                  className="btn-3d-primary text-white px-5 py-2.5 rounded-[var(--theme-radius)] text-sm font-black transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer active:translate-y-1"
-                >
-                  {isLoading ? <Loader className="w-4 h-4 animate-spin text-white" /> : "Confirm"}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

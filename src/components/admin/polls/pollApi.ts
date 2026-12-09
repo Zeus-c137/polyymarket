@@ -1,8 +1,8 @@
 import type { PollExposure, PollSnapshot } from "../../../types";
 import { readApiJson } from "../../../utils/api";
-import type { PollBook, PollBooks, PollDraft, PollFilter } from "./pollTypes";
+import type { PollBook, PollBooks, PollDraft, PollFilter, AdminPollPositionPage } from "./pollTypes";
 
-export type { PollBooks, PollDraft, PollFilter } from "./pollTypes";
+export type { PollBooks, PollDraft, PollFilter, AdminPollPositionPage } from "./pollTypes";
 
 export async function fetchPolls(): Promise<PollSnapshot[]> {
   const data = await readApiJson<{ polls: PollSnapshot[] }>(
@@ -38,11 +38,21 @@ export async function fetchPollData(): Promise<{ polls: PollSnapshot[]; exposure
   return { polls, exposure, books };
 }
 
+/** One poll's positions, paginated server-side (no global-books window). */
+export async function fetchPollPositions(pollId: string, page: number, pageSize = 10): Promise<AdminPollPositionPage> {
+  return readApiJson<AdminPollPositionPage>(
+    await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/positions?page=${page}&pageSize=${pageSize}`, {
+      credentials: "same-origin"
+    })
+  );
+}
+
 export function toDraft(poll: PollSnapshot): PollDraft {
   return {
     question: poll.question || "",
     description: poll.description || "",
     category: poll.category || "General",
+    subcategory: poll.subcategory || "",
     mode: poll.mode === "staked" ? "staked" : "free",
     image: poll.image || "",
     closesAt: toLocalInput(poll.closesAt),
@@ -50,7 +60,15 @@ export function toDraft(poll: PollSnapshot): PollDraft {
     rakeBps: Number(poll.rakeBps) || 0,
     perUserCap: Number(poll.perUserCap) || 0,
     rulesText: poll.rulesText || "",
-    resolutionSourceUrl: poll.resolutionSourceUrl || ""
+    resolutionSourceUrl: poll.resolutionSourceUrl || "",
+    yesDescription: poll.outcomes.find((outcome) => outcome.key === "yes")?.description || "",
+    noDescription: poll.outcomes.find((outcome) => outcome.key === "no")?.description || "",
+    yesShortLabel: poll.outcomes.find((outcome) => outcome.key === "yes")?.shortLabel || "",
+    noShortLabel: poll.outcomes.find((outcome) => outcome.key === "no")?.shortLabel || "",
+    yesColor: poll.outcomes.find((outcome) => outcome.key === "yes")?.color || "",
+    noColor: poll.outcomes.find((outcome) => outcome.key === "no")?.color || "",
+    yesIconUrl: poll.outcomes.find((outcome) => outcome.key === "yes")?.iconUrl || "",
+    noIconUrl: poll.outcomes.find((outcome) => outcome.key === "no")?.iconUrl || ""
   };
 }
 
@@ -65,6 +83,7 @@ export async function savePoll(draft: PollDraft, id?: string): Promise<PollSnaps
         question: draft.question,
         description: draft.description,
         category: draft.category,
+        subcategory: draft.subcategory,
         mode: draft.mode,
         image: draft.image,
         closesAt: new Date(draft.closesAt).toISOString(),
@@ -72,8 +91,29 @@ export async function savePoll(draft: PollDraft, id?: string): Promise<PollSnaps
         rakeBps: draft.rakeBps,
         perUserCap: draft.perUserCap,
         rulesText: draft.rulesText,
-        resolutionSourceUrl: draft.resolutionSourceUrl
+        resolutionSourceUrl: draft.resolutionSourceUrl,
+        yesDescription: draft.yesDescription,
+        noDescription: draft.noDescription,
+        yesShortLabel: draft.yesShortLabel,
+        noShortLabel: draft.noShortLabel,
+        yesColor: draft.yesColor,
+        noColor: draft.noColor,
+        yesIconUrl: draft.yesIconUrl,
+        noIconUrl: draft.noIconUrl
       })
+    })
+  );
+  return data.poll;
+}
+
+/** Clones a finished poll into a fresh editable draft and returns it. */
+export async function reopenPoll(id: string): Promise<PollSnapshot> {
+  const data = await readApiJson<{ poll: PollSnapshot }>(
+    await fetch(`/api/admin/polls/${encodeURIComponent(id)}/reopen`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({})
     })
   );
   return data.poll;

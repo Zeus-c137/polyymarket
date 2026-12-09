@@ -53,14 +53,11 @@ interface ProfileViewProps {
       | "positions"
       | "history"
       | "referral"
-      | "chat"
       | "profile"
       | "account"
       | "deposit"
       | "withdraw"
-      | "alerts"
-      | "streaks",
-    chatRoom?: "shared" | "admin"
+      | "streaks"
   ) => void;
   onLogout: () => void;
 }

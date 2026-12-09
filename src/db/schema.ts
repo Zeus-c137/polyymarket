@@ -185,6 +185,7 @@ export const polls = mysqlTable(
     question: varchar("question", { length: 255 }).notNull(),
     description: text("description"),
     category: varchar("category", { length: 64 }).default("General").notNull(),
+    subcategory: varchar("subcategory", { length: 64 }).default("").notNull(),
     image: varchar("image", { length: 512 }).default("").notNull(),
     // "free" | "staked"
     mode: varchar("mode", { length: 16 }).default("free").notNull(),
@@ -223,6 +224,14 @@ export const pollOutcomes = mysqlTable(
     pollId: varchar("poll_id", { length: 64 }).notNull(),
     key: varchar("key", { length: 16 }).notNull(),
     label: varchar("label", { length: 32 }).notNull(),
+    /** Short per-side explanation written by the admin for this poll. */
+    description: varchar("description", { length: 255 }),
+    /** Short form shown on cards and buttons, e.g. a team code "MIA". */
+    shortLabel: varchar("short_label", { length: 16 }),
+    /** Representative color for the side's chip and action button. */
+    color: varchar("color", { length: 16 }),
+    /** Optional SVG/PNG mark for the side. */
+    iconUrl: varchar("icon_url", { length: 512 }),
     poolAmount: double("pool_amount").default(0).notNull(),
     stakeCount: int("stake_count").default(0).notNull(),
     voteCount: int("vote_count").default(0).notNull()

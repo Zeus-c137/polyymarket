@@ -13,7 +13,7 @@ export function StreakPill({ streak, onClick }: StreakPillProps) {
       type='button'
       onClick={onClick}
       aria-label={`${streak} ${streak === 1 ? "day" : "days"} streak. View check-in history.`}
-      className='flex h-7 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-2 text-[var(--theme-text)] transition-transform active:scale-[0.97]'
+      className='flex h-7 shrink-0 items-center justify-center gap-1 rounded-full bg-[var(--theme-card-bg)] px-2 text-[var(--theme-text)] transition-transform active:scale-[0.97]'
     >
       <Flame className='h-3 w-3 shrink-0 self-center text-[var(--theme-primary)]' fill='currentColor' />
       <span className='flex items-center gap-0.5 self-center leading-none'>

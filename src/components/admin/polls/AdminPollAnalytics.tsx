@@ -1,12 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, RefreshCw, TrendingUp } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, TrendingUp } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
+import {
+  Pagination,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationList,
+  PaginationNext,
+  PaginationPrevious
+} from "@ui-sdk/react/pagination";
 import { useCurrency } from "../../../currency";
 import type { PollExposure, PollSnapshot } from "../../../types";
 import { navigatePoll, pollsNav } from "./nav";
-import Breadcrumbs from "./Breadcrumbs";
 import { fetchBooks, fetchExposure, fetchPolls, relativeClose, statusClasses, type PollBooks } from "./pollApi";
 
 function outcome(poll: PollSnapshot, key: "yes" | "no") {
@@ -23,6 +31,8 @@ export default function AdminPollAnalytics() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [bookPage, setBookPage] = useState(1);
+  const BOOK_PAGE_SIZE = 10;
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -51,10 +61,12 @@ export default function AdminPollAnalytics() {
   const noPool = settled.reduce((sum, poll) => sum + (outcome(poll, "no")?.poolAmount || 0), 0);
   const totalPool = yesPool + noPool;
   const concentration = exposure.filter((row) => row.concentrationWarning).length;
+  const bookPageCount = Math.max(1, Math.ceil(polls.length / BOOK_PAGE_SIZE));
+  const safeBookPage = Math.min(bookPage, bookPageCount);
+  const bookRows = polls.slice((safeBookPage - 1) * BOOK_PAGE_SIZE, safeBookPage * BOOK_PAGE_SIZE);
 
   return (
     <div className="space-y-5">
-      <Breadcrumbs items={[{ label: "Polls", href: pollsNav.list }, { label: "Analytics" }]} />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <Button
@@ -201,7 +213,7 @@ export default function AdminPollAnalytics() {
               </tr>
             </thead>
             <tbody>
-              {polls.map((poll) => {
+              {bookRows.map((poll) => {
                 const book = books.polls.find((entry) => entry.id === poll.id);
                 const yes = outcome(poll, "yes");
                 const no = outcome(poll, "no");
@@ -240,6 +252,50 @@ export default function AdminPollAnalytics() {
             </tbody>
           </table>
         </div>
+
+        {bookPageCount > 1 && (
+          <div className="flex justify-center border-t border-[var(--theme-card-border)] px-3 py-2">
+            <Pagination
+              aria-label="Poll book pages"
+              pageCount={bookPageCount}
+              page={safeBookPage}
+              onPageChange={setBookPage}
+            >
+              <PaginationList>
+                {({ items }) => (
+                  <>
+                    <PaginationItem>
+                      <PaginationPrevious className="grid h-7 w-7 place-items-center rounded-md border border-[var(--theme-card-border)]">
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span className="sr-only">Previous</span>
+                      </PaginationPrevious>
+                    </PaginationItem>
+                    {items.map((item) => (
+                      <PaginationItem key={String(item)}>
+                        {typeof item === "number" ? (
+                          <PaginationLink
+                            page={item}
+                            className="grid h-7 min-w-7 place-items-center rounded-md px-1.5 text-[10px] font-bold data-[current]:bg-[var(--theme-primary)] data-[current]:text-white"
+                          />
+                        ) : (
+                          <PaginationEllipsis className="grid h-7 w-7 place-items-center">
+                            <MoreHorizontal className="h-3.5 w-3.5" />
+                          </PaginationEllipsis>
+                        )}
+                      </PaginationItem>
+                    ))}
+                    <PaginationItem>
+                      <PaginationNext className="grid h-7 w-7 place-items-center rounded-md border border-[var(--theme-card-border)]">
+                        <span className="sr-only">Next</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </PaginationNext>
+                    </PaginationItem>
+                  </>
+                )}
+              </PaginationList>
+            </Pagination>
+          </div>
+        )}
       </section>
     </div>
   );

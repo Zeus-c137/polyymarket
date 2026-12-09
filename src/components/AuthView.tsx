@@ -999,7 +999,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
             <ChevronLeft className="w-6 h-6" />
           </button>
           <BrandLogo siteConfig={activeConfig} className="w-7 h-7 flex items-center justify-center shrink-0" />
-          <span className="font-display font-black text-sm tracking-tight">{brandName}</span>
+          <span className="font-display font-semibold text-sm tracking-tight">{brandName}</span>
           <div className="flex-1" />
         </div>
 
@@ -1660,7 +1660,9 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
       <header className="sticky top-0 z-50 border-b border-[var(--theme-card-border)]/60 bg-[var(--theme-bg)]/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
         <div className="relative max-w-7xl mx-auto px-5 sm:px-8 h-16 md:h-[72px] flex items-center gap-3">
           <BrandLogo siteConfig={activeConfig} className="w-9 h-9 flex items-center justify-center shrink-0" />
-          <span className="font-black text-base md:text-md">{brandName}</span>
+          <span className="min-w-0 max-w-[46vw] font-semibold text-[14px] leading-[1.1] tracking-tight sm:max-w-none sm:text-sm md:text-base">
+            {brandName}
+          </span>
 
           <div className="flex-1 hidden md:block" />
 
@@ -1699,7 +1701,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               type="button"
               onClick={() => goTo("login")}
               disabled={isLoading}
-              className="pressable px-4 py-2.5 rounded-full border border-[var(--theme-card-border)] text-[12px] font-sans font-black uppercase tracking-wider text-[var(--theme-text)] hover:border-[var(--theme-primary)]/50 transition-colors cursor-pointer disabled:opacity-60"
+              className="pressable px-4 py-2.5 rounded-full border border-[var(--theme-card-border)] text-[12px] font-sans font-semibold uppercase tracking-wider text-[var(--theme-text)] hover:border-[var(--theme-primary)]/50 transition-colors cursor-pointer disabled:opacity-60"
             >
               Login
             </button>
@@ -1707,7 +1709,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
               type="button"
               onClick={() => goTo("register")}
               disabled={isLoading}
-              className="pressable px-4 py-2.5 rounded-full bg-[var(--theme-primary)] text-[var(--theme-on-primary)] text-[12px] font-sans font-black uppercase tracking-wider cursor-pointer disabled:opacity-60"
+              className="pressable px-4 py-2.5 rounded-full bg-[var(--theme-primary)] text-[var(--theme-on-primary)] text-[12px] font-sans font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-60"
             >
               Signup
             </button>
@@ -2006,7 +2008,7 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
           <div className="flex flex-col gap-8 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
               <BrandLogo siteConfig={activeConfig} className="w-8 h-8 flex items-center justify-center shrink-0" />
-              <span className="font-display font-black text-sm tracking-tight">{brandName}</span>
+              <span className="font-display font-semibold text-sm tracking-tight">{brandName}</span>
             </div>
 
             <nav className="flex flex-wrap items-center gap-x-6 gap-y-2">

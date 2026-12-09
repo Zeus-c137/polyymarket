@@ -79,10 +79,12 @@ import {
   getMyPollPositions,
   getPollExposure,
   getPollBooks,
+  getPollPositionPage,
   getPollLedger,
   getPollSnapshot,
   listPolls,
   publishPoll,
+  reopenPollAsDraft,
   settlePoll,
   stakeOnPoll,
   subscribeToPollFeed,
@@ -103,6 +105,7 @@ import {
   migrateFontFamily as migrateFontFamilyServer,
   sanitizeSiteConfig as sanitizeSiteConfigServer
 } from "./src/utils/themeTokens";
+import { normalizePollCategories } from "./src/utils/pollCategories";
 
 // Ensure .env is loaded robustly in production iisnode and custom hosting environments (like SmarterASP)
 const envFiles = [".env", "env.txt", "env", ".env.local"];
@@ -2944,11 +2947,7 @@ app.get("/api/config/site", async (req, res) => {
       allowAutoWithdraw: config.allowAutoWithdraw !== undefined ? config.allowAutoWithdraw : true,
       allowManualWithdraw: config.allowManualWithdraw !== undefined ? config.allowManualWithdraw : false,
       stakedPollsEnabled: config.stakedPollsEnabled === true,
-      pollCategories: Array.isArray((config as any).pollCategories)
-        ? (config as any).pollCategories
-            .filter((value: unknown) => typeof value === "string" && value.trim())
-            .map((value: string) => value.trim().slice(0, 64))
-        : [],
+      pollCategories: normalizePollCategories((config as any).pollCategories),
       level1InviteIncomePct: Number(config.level1InviteIncomePct ?? 15),
       level2InviteIncomePct: Number(config.level2InviteIncomePct ?? 5),
       level3InviteIncomePct: Number(config.level3InviteIncomePct ?? 0),
@@ -3335,6 +3334,18 @@ app.post("/api/admin/polls", async (req, res) => {
   }
 });
 
+app.post("/api/admin/polls/:id/reopen", async (req, res) => {
+  try {
+    const adminPhone = await getAuthenticatedAdminPhone(req);
+    if (!adminPhone) return res.status(401).json({ error: "Admin sign-in is required." });
+    const poll = await reopenPollAsDraft({ pollId: req.params.id, createdBy: adminPhone });
+    res.json({ success: true, poll });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "The poll could not be reopened.");
+    res.status(response.status).json(response.body);
+  }
+});
+
 app.post("/api/admin/polls/:id/publish", async (req, res) => {
   try {
     const poll = await publishPoll(req.params.id);
@@ -3383,6 +3394,20 @@ app.post("/api/admin/polls/:id/void", async (req, res) => {
     res.json({ success: true, poll });
   } catch (error: any) {
     const response = pollErrorResponse(error, "The poll could not be voided.");
+    res.status(response.status).json(response.body);
+  }
+});
+
+app.get("/api/admin/polls/:id/positions", async (req, res) => {
+  try {
+    const data = await getPollPositionPage({
+      pollId: req.params.id,
+      page: Number(req.query.page),
+      pageSize: Number(req.query.pageSize)
+    });
+    res.json({ success: true, ...data });
+  } catch (error: any) {
+    const response = pollErrorResponse(error, "Positions could not be loaded.");
     res.status(response.status).json(response.body);
   }
 });

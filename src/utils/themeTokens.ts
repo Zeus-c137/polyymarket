@@ -45,12 +45,12 @@ function darkenColor(hex: string, percent: number = 20): string {
 }
 
 export const HUT12_LIGHT: ThemePresetDetails = {
-  primary: "#2563EB",
-  primaryShadow: "#1E40AF",
-  accent: "#3B82F6",
-  accentShadow: "#1D4ED8",
-  secondary: "#60A5FA",
-  secondaryShadow: "#2563EB",
+  primary: "#070BDC",
+  primaryShadow: "#05068F",
+  accent: "#4F5BFF",
+  accentShadow: "#070BDC",
+  secondary: "#7F8BFF",
+  secondaryShadow: "#3D4BFF",
   bg: "#F4F7FC",
   cardBg: "#FFFFFF",
   cardBorder: "#DCE4F0",
@@ -60,15 +60,15 @@ export const HUT12_LIGHT: ThemePresetDetails = {
 };
 
 export const HUT12_DARK: ThemePresetDetails = {
-  primary: "#3B82F6",
-  primaryShadow: "#1E40AF",
-  accent: "#60A5FA",
-  accentShadow: "#1D4ED8",
-  secondary: "#93C5FD",
-  secondaryShadow: "#2563EB",
+  primary: "#3D4BFF",
+  primaryShadow: "#070BDC",
+  accent: "#7F8BFF",
+  accentShadow: "#2A36B8",
+  secondary: "#A5AEFF",
+  secondaryShadow: "#3D4BFF",
   bg: "#070B14",
   cardBg: "rgba(255,255,255,0.06)",
-  cardBorder: "rgba(96,165,250,0.18)",
+  cardBorder: "rgba(127,139,255,0.18)",
   cardShadow: "#000000",
   textColor: "#EAF2FF",
   isDark: true
@@ -84,10 +84,10 @@ export const HUT12_PRESET_OPTIONS: ThemePresetOption[] = [
     id: "hut12-light",
     name: "Daylight Blue",
     icon: "☀️",
-    description: "Bright paper with premium blue operator accents.",
-    primary: "#2563EB",
-    accent: "#3B82F6",
-    secondary: "#60A5FA",
+    description: "Bright paper with premium electric-blue operator accents.",
+    primary: "#070BDC",
+    accent: "#4F5BFF",
+    secondary: "#7F8BFF",
     cardStyle: "glass",
     radius: "rounded-2xl"
   },
@@ -95,10 +95,10 @@ export const HUT12_PRESET_OPTIONS: ThemePresetOption[] = [
     id: "hut12-dark",
     name: "Midnight Blue",
     icon: "🌙",
-    description: "Deep navy with brighter blue operator accents.",
-    primary: "#3B82F6",
-    accent: "#60A5FA",
-    secondary: "#93C5FD",
+    description: "Deep navy with brighter electric-blue operator accents.",
+    primary: "#3D4BFF",
+    accent: "#7F8BFF",
+    secondary: "#A5AEFF",
     cardStyle: "glass",
     radius: "rounded-2xl"
   }

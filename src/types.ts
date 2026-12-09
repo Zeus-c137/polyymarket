@@ -99,6 +99,14 @@ export type PollOutcomeKey = "yes" | "no";
 export interface PollOutcomeView {
   key: PollOutcomeKey;
   label: string;
+  /** Admin-written one-liner for this side; empty falls back to the odds. */
+  description?: string;
+  /** Short form for compact cards/buttons, e.g. a team code. */
+  shortLabel?: string;
+  /** Representative color for the side; empty keeps the theme yes/no color. */
+  color?: string;
+  /** Optional SVG/PNG mark for the side. */
+  iconUrl?: string;
   poolAmount: number;
   stakeCount: number;
   voteCount: number;
@@ -127,6 +135,7 @@ export interface PollPositionView {
     settledOutcomeKey?: PollOutcomeKey | null;
     image?: string;
     category?: string;
+    subcategory?: string;
     poolTotal?: number;
     yesPct?: number;
     noPct?: number;
@@ -152,6 +161,7 @@ export interface PollSnapshot {
   question: string;
   description?: string | null;
   category: string;
+  subcategory?: string;
   image?: string;
   mode: PollMode;
   status: PollStatus;

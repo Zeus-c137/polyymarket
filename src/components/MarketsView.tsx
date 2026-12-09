@@ -15,13 +15,19 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
-import { ArrowLeft, ArrowRight, Check, Clock, Coins, ExternalLink, RefreshCw, TrendingUp, X } from "lucide-react";
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Clock, Coins, ExternalLink, RefreshCw, TrendingUp, X } from "lucide-react";
+import { Tabs, TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { toast } from "sonner";
 import { useCurrency } from "../currency";
 import type { PollOutcomeKey, PollPositionView, PollSnapshot, UserProfile } from "../types";
 import OddsDial from "./polls/OddsDial";
 import PollAvatar from "./polls/PollAvatar";
+import PredictionOption from "./polls/PredictionOption";
+import { BrandLogo } from "./BrandLogo";
+import { CountdownFlow, MoneyFlow } from "./fx/MoneyFlow";
+import { normalizePollCategories } from "../utils/pollCategories";
 
 interface MarketsViewProps {
   userProfile: UserProfile;
@@ -44,15 +50,95 @@ function newClientRequestId(): string {
   return `poll-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function countdown(closesAt: string, now: number): string {
-  const remaining = Date.parse(String(closesAt || "")) - now;
-  if (!Number.isFinite(remaining)) return "closing soon";
-  if (remaining <= 0) return "closed";
-  const minutes = Math.floor(remaining / 60_000);
-  if (minutes < 60) return `${minutes}m left`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${minutes % 60}m left`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h left`;
+/** A parimutuel multiplier is meaningless with an empty side, so show a dash. */
+function multiplierLabel(multiplier?: number): string {
+  return multiplier && multiplier > 0 ? `×${multiplier.toFixed(2)}` : "—";
+}
+
+/** The market's category rail, shared by the list and the poll detail. */
+function CategoryTabs({
+  items,
+  active,
+  onSelect
+}: {
+  items: Array<{ name: string; icon?: string }>;
+  active: string;
+  onSelect: (name: string) => void;
+}) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <div className="flex gap-3 overflow-x-auto border-b border-[var(--theme-card-border)] pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_14px,black_calc(100%_-_14px),transparent)]">
+      {[{ name: "All", icon: "" }, ...items].map((item) => {
+        const isActive = active === item.name;
+        return (
+          <button
+            key={item.name}
+            type="button"
+            onClick={() => onSelect(item.name)}
+            aria-pressed={isActive}
+            className={`relative flex shrink-0 items-center gap-1 px-1 pb-1.5 text-[11px] font-bold transition-colors duration-300 ${
+              isActive ? "text-[var(--theme-text)]" : "text-[var(--theme-text-muted)]"
+            }`}
+          >
+            {item.icon ? <img src={item.icon} alt="" className="h-3 w-3 object-contain" /> : null}
+            {item.name}
+            {isActive && (
+              <motion.span
+                layoutId="category-tab-underline"
+                className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--theme-text)]"
+                transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 40 }}
+              />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function SubcategoryTabs({
+  items,
+  active,
+  onSelect
+}: {
+  items: Array<{ name: string; icon?: string }>;
+  active: string;
+  onSelect: (name: string) => void;
+}) {
+  const reduceMotion = useReducedMotion();
+  if (items.length === 0) return null;
+  return (
+    <div className="flex gap-1.5 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_right,transparent,black_14px,black_calc(100%_-_14px),transparent)]">
+      {[{ name: "All", icon: "" }, ...items].map((item) => {
+        const isActive = active === item.name;
+        return (
+          <button
+            key={item.name}
+            type="button"
+            onClick={() => onSelect(item.name)}
+            aria-pressed={isActive}
+            className={`relative flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-bold transition-colors duration-300 ${
+              isActive
+                ? "border-transparent text-[var(--theme-text)]"
+                : "border-[var(--theme-card-border)] text-[var(--theme-text-muted)]"
+            }`}
+          >
+            {isActive && (
+              <motion.span
+                layoutId="subcategory-tab-pill"
+                className="absolute inset-0 rounded-full bg-[var(--theme-text)]/10"
+                transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 40 }}
+              />
+            )}
+            <span className="relative flex items-center gap-1">
+              {item.icon ? <img src={item.icon} alt="" className="h-2.5 w-2.5 object-contain" /> : null}
+              {item.name}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function statusTone(status: PollPositionView["status"]): string {
@@ -90,85 +176,128 @@ async function readJson<T>(response: Response): Promise<T> {
 function PollCard({
   poll,
   now,
-  formatCurrency,
-  onOpen,
-  index
+  formatCompact,
+  onOpen
 }: {
   poll: PollSnapshot;
   now: number;
-  formatCurrency: (amount: number) => string;
+  formatCompact: (amount: number) => string;
   onOpen: (poll: PollSnapshot) => void;
-  index: number;
 }) {
-  const reduceMotion = useReducedMotion();
-  const stagger = reduceMotion ? 0 : Math.min(index, 4) * 0.04;
   const yes = poll.outcomes.find((outcome) => outcome.key === "yes");
   const no = poll.outcomes.find((outcome) => outcome.key === "no");
   const yesPct = yes?.impliedPct ?? 50;
   const noPct = no?.impliedPct ?? 50;
   const isFree = poll.mode === "free";
   const votes = poll.outcomes.reduce((sum, outcome) => sum + outcome.voteCount, 0);
-  const ownStake = poll.myStake || 0;
+  const yesTone = yes?.color || "var(--theme-yes)";
+  const noTone = no?.color || "var(--theme-no)";
+  const yesName = yes?.shortLabel || yes?.label || "Yes";
+  const noName = no?.shortLabel || no?.label || "No";
+
+  // One chip per side, never one per stake.
+  const openPositions = (poll.myPositions || []).filter((position) => position.status === "open");
+  const yesStake = openPositions
+    .filter((position) => position.outcomeKey === "yes")
+    .reduce((sum, position) => sum + position.stake, 0);
+  const noStake = openPositions
+    .filter((position) => position.outcomeKey === "no")
+    .reduce((sum, position) => sum + position.stake, 0);
+
+  const remaining = Date.parse(String(poll.closesAt || "")) - now;
+  const closed = Number.isFinite(remaining) && remaining <= 0;
+  const urgent = Number.isFinite(remaining) && remaining > 0 && remaining < 60 * 60 * 1000;
 
   return (
-    <motion.button
+    <button
       type="button"
-      layout
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={reduceMotion ? { duration: 0.01 } : { duration: 0.22, ease: [0.23, 1, 0.32, 1], delay: stagger }}
       onClick={() => onOpen(poll)}
-      className="w-full rounded-[20px] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-3 text-left transition-transform duration-100 active:scale-[0.98]"
+      className="w-full rounded-[20px] bg-[var(--theme-card-bg)] p-3 text-left transition-transform duration-100 active:scale-[0.98]"
     >
-      <div className="flex items-start gap-2.5">
-        <PollAvatar image={poll.image} question={poll.question} size="2.75rem" />
+      <div className="flex items-start gap-3">
+        <PollAvatar image={poll.image} question={poll.question} size="4rem" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <p className="line-clamp-2 min-w-0 text-[13px] font-bold leading-[1.35] text-[var(--theme-text)]">
-              {poll.question}
-            </p>
-            <span className="mt-0.5 shrink-0 rounded-full bg-[var(--theme-primary)]/10 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-[var(--theme-primary)]">
-              {isFree ? "Free" : "Live"}
+          <div className="flex items-center justify-between gap-2 text-[9.5px] font-semibold text-[var(--theme-text-muted)]">
+            <span className="truncate">
+              {poll.category}
+              {poll.subcategory ? ` · ${poll.subcategory}` : ""}
             </span>
-          </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[9.5px] font-semibold text-[var(--theme-text-muted)]">
-            <span className="truncate">{poll.category}</span>
-            <span className="h-0.5 w-0.5 shrink-0 rounded-full bg-current opacity-40" />
-            <span className="flex shrink-0 items-center gap-1">
+            <span className={`flex shrink-0 items-center gap-1 ${closed ? "" : urgent ? "text-amber-500" : ""}`}>
               <Clock className="h-3 w-3" />
-              {countdown(poll.closesAt, now)}
+              {closed ? "Closed" : <CountdownFlow closesAt={poll.closesAt} now={now} />}
             </span>
           </div>
+
+          <p className="mt-1 line-clamp-2 text-[13.5px] font-bold leading-[1.35] text-[var(--theme-text)]">
+            {poll.question}
+          </p>
         </div>
-        <OddsDial yesPct={yesPct} noPct={noPct} size={58} compact status={poll.status} />
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-[var(--theme-card-border)] pt-2 text-[9.5px] font-semibold text-[var(--theme-text-muted)]">
-        <span className="flex min-w-0 items-center gap-1">
+      {/* Full-width YES/NO row: both sides anchor to the card edges. */}
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <p className="flex min-w-0 items-baseline gap-1.5">
+          <span className="text-[9px] font-black uppercase tracking-wider" style={{ color: yesTone }}>
+            {yesName}
+          </span>
+          <span className="font-grotesk text-[22px] font-black leading-none tabular-nums" style={{ color: yesTone }}>
+            {yesPct}%
+          </span>
+        </p>
+        <p className="flex min-w-0 items-baseline justify-end gap-1.5">
+          <span className="text-[9px] font-black uppercase tracking-wider" style={{ color: noTone }}>
+            {noName}
+          </span>
+          <span className="font-grotesk text-[22px] font-black leading-none tabular-nums" style={{ color: noTone }}>
+            {noPct}%
+          </span>
+        </p>
+      </div>
+
+      {/* Full-width YES/NO progress bar: starts at the card edge, not the avatar. */}
+      <div className="mt-2.5 flex h-2 gap-[3px] overflow-hidden rounded-full bg-[var(--theme-bg)]">
+        <span
+          className="h-full rounded-full bg-[var(--theme-yes-fill)] transition-[width] duration-500"
+          style={{ width: `${yesPct}%` }}
+        />
+        <span className="h-full flex-1 rounded-full bg-[var(--theme-no-fill)]" />
+      </div>
+
+      <div className="mt-2.5 flex items-center justify-between gap-2 text-[9.5px] font-semibold text-[var(--theme-text-muted)]">
+        <span className="shrink-0">
           {isFree ? (
-            <>
-              <TrendingUp className="h-3 w-3 shrink-0" />
-              <span className="truncate">{votes} votes</span>
-            </>
+            `${votes} votes`
           ) : (
             <>
-              <Coins className="h-3 w-3 shrink-0" />
-              <span className="truncate">{formatCurrency(poll.poolTotal)} pool</span>
+              <span className="font-grotesk">{formatCompact(poll.poolTotal)}</span> vol
             </>
           )}
         </span>
-        {ownStake > 0 ? (
-          <span className="shrink-0 font-bold text-[var(--theme-primary)]">You staked {formatCurrency(ownStake)}</span>
-        ) : poll.myVote ? (
-          <span className="shrink-0 font-bold text-[var(--theme-primary)]">
-            You voted {poll.myVote === "yes" ? "Yes" : "No"}
-          </span>
-        ) : (
-          <span className="shrink-0">{poll.status === "open" ? "Open" : "Closed"}</span>
-        )}
+        <div className="flex min-w-0 items-center justify-end gap-1">
+          {yesStake > 0 && (
+            <span
+              className="shrink-0 rounded-full border px-1.5 py-0.5 text-[8.5px] font-black"
+              style={{ borderColor: yesTone, color: yesTone }}
+            >
+              {yesName} <span className="font-grotesk">{formatCompact(yesStake)}</span>
+            </span>
+          )}
+          {noStake > 0 && (
+            <span
+              className="shrink-0 rounded-full border px-1.5 py-0.5 text-[8.5px] font-black"
+              style={{ borderColor: noTone, color: noTone }}
+            >
+              {noName} <span className="font-grotesk">{formatCompact(noStake)}</span>
+            </span>
+          )}
+          {isFree && poll.myVote && yesStake === 0 && noStake === 0 && (
+            <span className="shrink-0 rounded-full border border-[var(--theme-card-border)] px-1.5 py-0.5 text-[8.5px] font-black text-[var(--theme-text-muted)]">
+              Voted {poll.myVote === "yes" ? yesName : noName}
+            </span>
+          )}
+        </div>
       </div>
-    </motion.button>
+    </button>
   );
 }
 
@@ -187,16 +316,13 @@ function PositionCard({
   const isOpen = position.status === "open";
   const odds = position.outcomeKey === "yes" ? (poll.yesMultiplier ?? 0) : (poll.noMultiplier ?? 0);
   const potential = isOpen ? Math.floor(position.stake * odds) : 0;
+  const closingSoon = isOpen && Date.parse(String(poll.closesAt || "")) - now < 60 * 60 * 1000;
 
   return (
-    <motion.button
+    <button
       type="button"
-      layout
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
       onClick={() => onOpen(position)}
-      className="w-full rounded-[20px] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-3 text-left transition-transform duration-100 active:scale-[0.98]"
+      className="w-full rounded-[20px] bg-[var(--theme-card-bg)] p-3 text-left transition-transform duration-100 active:scale-[0.98]"
     >
       <div className="flex items-start gap-2.5">
         <PollAvatar image={poll.image} question={poll.question} size="2.5rem" />
@@ -218,11 +344,15 @@ function PositionCard({
             <div className="min-w-0 flex-1 text-[9.5px] leading-snug text-[var(--theme-text-muted)]">
               <p className="truncate font-semibold text-[var(--theme-text)]">{poll.category}</p>
               <p className="truncate">
-                {poll.status === "open"
-                  ? `Closes ${countdown(poll.closesAt, now)}`
-                  : poll.status === "void"
-                    ? "Voided"
-                    : "Settled"}
+                {poll.status === "open" ? (
+                  <>
+                    Closes <CountdownFlow closesAt={poll.closesAt} now={now} />
+                  </>
+                ) : poll.status === "void" ? (
+                  "Voided"
+                ) : (
+                  "Settled"
+                )}
               </p>
             </div>
           </div>
@@ -241,9 +371,9 @@ function PositionCard({
         {isOpen ? (
           <>
             <span className="truncate">Payout if won: {formatCurrency(potential)}</span>
-            <span className="flex shrink-0 items-center gap-1">
+            <span className={`flex shrink-0 items-center gap-1 ${closingSoon ? "text-amber-500" : ""}`}>
               <Clock className="h-3 w-3" />
-              {countdown(poll.closesAt, now)}
+              <CountdownFlow closesAt={poll.closesAt} now={now} />
             </span>
           </>
         ) : (
@@ -261,7 +391,7 @@ function PositionCard({
           </>
         )}
       </div>
-    </motion.button>
+    </button>
   );
 }
 
@@ -273,7 +403,7 @@ export default function MarketsView({
   onNavigateToDeposit,
   onBalanceChange
 }: MarketsViewProps) {
-  const { formatCurrency } = useCurrency();
+  const { formatCurrency, formatCompact } = useCurrency();
   const [view, setView] = useState<"markets" | "positions">(initialView);
   const [positionsTab, setPositionsTab] = useState<"open" | "settled">("open");
   const [polls, setPolls] = useState<PollSnapshot[]>([]);
@@ -282,38 +412,69 @@ export default function MarketsView({
   const [positionsLoading, setPositionsLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<PollSnapshot | null>(null);
-  const [live, setLive] = useState(false);
   const [stakeAmount, setStakeAmount] = useState("");
   const [stakeSheetOpen, setStakeSheetOpen] = useState(false);
   const [stakeSheetOutcome, setStakeSheetOutcome] = useState<PollOutcomeKey>("yes");
   const [stakeError, setStakeError] = useState("");
+  // The deliberate completion step: a successful stake keeps the sheet open
+  // with a receipt until the user dismisses it.
+  const [stakeReceipt, setStakeReceipt] = useState<{
+    amount: number;
+    outcomeKey: PollOutcomeKey;
+    balance?: number;
+    payoutPreview: number;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [activeCategory, setActiveCategory] = useState("All");
+  const [activeSubcategory, setActiveSubcategory] = useState("All");
 
+  const categoryTree = useMemo(() => normalizePollCategories(siteConfig?.pollCategories), [siteConfig?.pollCategories]);
   const categories = useMemo(() => {
-    const configured = Array.isArray(siteConfig?.pollCategories)
-      ? siteConfig.pollCategories.filter((value: unknown) => typeof value === "string" && value.trim())
-      : [];
+    const configured = categoryTree.map((entry) => entry.name);
     const fromPolls = polls.map((poll) => poll.category).filter((value): value is string => Boolean(value));
     return Array.from(new Set([...configured, ...fromPolls]));
-  }, [siteConfig?.pollCategories, polls]);
+  }, [categoryTree, polls]);
 
-  const visiblePolls = useMemo(
-    () => (activeCategory === "All" ? polls : polls.filter((poll) => poll.category === activeCategory)),
-    [polls, activeCategory]
+  const categoryItems = useMemo(
+    () =>
+      categories.map((name) => ({
+        name,
+        icon: categoryTree.find((entry) => entry.name.toLowerCase() === name.toLowerCase())?.icon || ""
+      })),
+    [categories, categoryTree]
   );
+
+  const subcategories = useMemo(
+    () =>
+      categoryTree
+        .find((entry) => entry.name.toLowerCase() === activeCategory.toLowerCase())
+        ?.children.map((child) => ({ name: child.name, icon: child.icon })) || [],
+    [categoryTree, activeCategory]
+  );
+
+  const visiblePolls = useMemo(() => {
+    let list = activeCategory === "All" ? polls : polls.filter((poll) => poll.category === activeCategory);
+    if (activeSubcategory !== "All") {
+      list = list.filter((poll) => (poll.subcategory || "") === activeSubcategory);
+    }
+    return list;
+  }, [polls, activeCategory, activeSubcategory]);
 
   useEffect(() => {
     if (activeCategory !== "All" && !categories.includes(activeCategory)) setActiveCategory("All");
   }, [categories, activeCategory]);
+
+  useEffect(() => {
+    setActiveSubcategory("All");
+  }, [activeCategory]);
 
   const balance = Number(userProfile?.points || 0);
   const stakedPollsEnabled = Boolean(siteConfig?.stakedPollsEnabled);
   const reduceMotion = useReducedMotion();
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -384,26 +545,21 @@ export default function MarketsView({
   useEffect(() => {
     const pollId = selected?.id;
     if (!pollId || typeof EventSource === "undefined") {
-      setLive(false);
       return;
     }
     const source = new EventSource(`/api/polls/${encodeURIComponent(pollId)}/stream`);
-    source.onopen = () => setLive(true);
     source.onmessage = (event) => {
       try {
         const next = JSON.parse(event.data) as PollSnapshot;
         if (!next || next.id !== pollId) return;
-        setLive(true);
         setSelected((current) => (current && current.id === pollId ? next : current));
         setPolls((current) => current.map((poll) => (poll.id === pollId ? next : poll)));
       } catch {
         // A malformed frame is ignored; the next snapshot replaces it.
       }
     };
-    source.onerror = () => setLive(false);
     return () => {
       source.close();
-      setLive(false);
     };
   }, [selected?.id]);
 
@@ -440,14 +596,12 @@ export default function MarketsView({
     setStakeAmount("");
     setStakeError("");
     setStakeSheetOpen(false);
-    setLive(false);
     void loadPolls(true);
     void loadPositions(true);
   };
 
   const showPositions = () => {
     setSelected(null);
-    setLive(false);
     onViewChange?.("positions");
     switchView("positions");
   };
@@ -497,6 +651,7 @@ export default function MarketsView({
     setStakeSheetOutcome(outcomeKey);
     setStakeAmount("");
     setStakeError("");
+    setStakeReceipt(null);
     setStakeSheetOpen(true);
   };
 
@@ -504,6 +659,7 @@ export default function MarketsView({
     if (submitting) return;
     setStakeSheetOpen(false);
     setStakeError("");
+    setStakeReceipt(null);
   };
 
   const placeStake = async (outcomeKey: PollOutcomeKey, amount: number) => {
@@ -530,10 +686,14 @@ export default function MarketsView({
       );
       setSelected(data.poll);
       if (typeof data.balance === "number") onBalanceChange?.(data.balance);
+      setStakeReceipt({
+        amount: safeAmount,
+        outcomeKey,
+        balance: data.balance,
+        payoutPreview: sheetPreview.payout
+      });
       setStakeAmount("");
-      setStakeSheetOpen(false);
       setStakeError("");
-      toast.success("Stake placed.");
       void loadPositions(true);
     } catch (err: any) {
       setStakeError(err?.message || "The stake was not placed.");
@@ -595,62 +755,84 @@ export default function MarketsView({
   const myPositions = detail?.myPositions || [];
   const mySide = myPositions.find((position) => position.status === "open")?.outcomeKey || null;
   const totalVotes = detail?.outcomes.reduce((sum, outcome) => sum + outcome.voteCount, 0) || 0;
+  const detailClosingSoon = isOpen && Date.parse(String(detail?.closesAt || "")) - now < 60 * 60 * 1000;
 
   if (detail) {
+    const detailSubcategories =
+      categoryTree
+        .find((entry) => entry.name.toLowerCase() === detail.category.toLowerCase())
+        ?.children.map((child) => ({ name: child.name, icon: child.icon })) || [];
     return (
       <div className="w-full px-1.5 pb-6">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={closeDetail}
-            className="flex items-center gap-1 rounded-full border border-[var(--theme-card-border)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--theme-text)] active:scale-95 transition"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {view === "positions" ? "Positions" : "Markets"}
-          </button>
-          <div className="flex items-center gap-1.5">
-            <span className="rounded-full border border-[var(--theme-card-border)] px-2 py-1 text-[10px] font-bold text-[var(--theme-text)] opacity-70">
-              {detail.category}
-            </span>
-            {isOpen ? (
-              <span
-                className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${
-                  live
-                    ? "border-emerald-600/40 text-emerald-600"
-                    : "border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-60"
-                }`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-emerald-600" : "bg-[var(--theme-text)]/40"}`} />
-                {live ? "Live" : "Open"}
-              </span>
-            ) : (
-              <span className="rounded-full border border-[var(--theme-card-border)] px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-60">
-                {detail.status === "settled" ? "Settled" : detail.status === "void" ? "Voided" : "Closed"}
-              </span>
-            )}
+        <CategoryTabs
+          items={categoryItems}
+          active={detail.category}
+          onSelect={(name) => {
+            setActiveCategory(name);
+            closeDetail();
+          }}
+        />
+        {detailSubcategories.length > 0 && (
+          <div className="mt-2">
+            <SubcategoryTabs
+              items={detailSubcategories}
+              active={detail.subcategory || "All"}
+              onSelect={(name) => {
+                setActiveCategory(detail.category);
+                setActiveSubcategory(name);
+                closeDetail();
+              }}
+            />
           </div>
-        </div>
+        )}
 
-        <section className="px-3.5 pb-4 pt-1">
+        <section className="px-3.5 pb-4 pt-3">
           <div className="flex items-start gap-3">
-            <PollAvatar image={detail.image} question={detail.question} size="3.5rem" />
+            <div className="relative shrink-0">
+              <PollAvatar image={detail.image} question={detail.question} size="4.5rem" />
+              <button
+                type="button"
+                onClick={closeDetail}
+                aria-label="Back"
+                className="absolute -left-2 -top-2 grid h-8 w-8 place-items-center rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/95 text-[var(--theme-text)] shadow-md transition active:scale-95"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+            </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-[17px] font-display font-black leading-[1.25] text-[var(--theme-text)]">
                 {detail.question}
               </h2>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] font-semibold text-[var(--theme-text-muted)]">
-                <span className="flex items-center gap-1">
-                  <Clock className="h-3 w-3" />
-                  {countdown(detail.closesAt, now)}
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[var(--theme-text-muted)]">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 rounded-full border border-[var(--theme-card-border)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--theme-text)] opacity-70">
+                    #{detail.category}
+                  </span>
+                  {detail.subcategory && (
+                    <span className="truncate rounded-full border border-[var(--theme-card-border)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--theme-text)] opacity-70">
+                      #{detail.subcategory}
+                    </span>
+                  )}
+                  <span className={`flex shrink-0 items-center gap-1 ${detailClosingSoon ? "text-amber-500" : ""}`}>
+                    <Clock className="h-3 w-3" />
+                    <CountdownFlow closesAt={detail.closesAt} now={now} />
+                  </span>
                 </span>
-                <span className="flex items-center gap-1">
-                  {isFree ? <TrendingUp className="h-3 w-3" /> : <Coins className="h-3 w-3" />}
-                  {isFree ? `${totalVotes} votes` : `${formatCurrency(detail.poolTotal)} pool`}
-                </span>
-                <span className="rounded-full bg-[var(--theme-primary)]/10 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-[var(--theme-primary)]">
-                  {isFree ? "Free" : "Staked"}
+                <span className="shrink-0 rounded-full border border-[var(--theme-primary)]/30 bg-[var(--theme-primary)]/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[var(--theme-primary)]">
+                  {isFree ? (
+                    `${totalVotes} votes`
+                  ) : (
+                    <>
+                      <MoneyFlow amount={detail.poolTotal} className="font-grotesk" /> pool
+                    </>
+                  )}
                 </span>
               </div>
+              {!isOpen && (
+                <span className="mt-1.5 inline-flex rounded-full border border-[var(--theme-card-border)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--theme-text)] opacity-60">
+                  {detail.status === "settled" ? "Settled" : detail.status === "void" ? "Voided" : "Closed"}
+                </span>
+              )}
             </div>
           </div>
 
@@ -693,65 +875,55 @@ export default function MarketsView({
           )}
         </section>
 
-        <section className="border-t border-[var(--theme-card-border)] px-3.5 py-4">
+        <section className="px-3.5 py-4">
           <div className="flex items-center gap-3.5">
             <OddsDial yesPct={yesPct} noPct={noPct} size={104} status={detail.status} />
             <div className="min-w-0 flex-1 space-y-1.5">
-              <button
-                type="button"
+              <PredictionOption
+                side="yes"
+                label={yes?.label}
+                shortLabel={yes?.shortLabel}
+                color={yes?.color}
+                iconUrl={yes?.iconUrl}
+                description={
+                  yes?.description
+                    ? yes.description
+                    : isFree
+                      ? `${yes?.impliedPct ?? 50}%`
+                      : multiplierLabel(yes?.multiplier)
+                }
+                selected={isFree ? detail.myVote === "yes" : stakeSheetOpen && stakeSheetOutcome === "yes"}
                 disabled={!isOpen || submitting}
                 onClick={() => chooseOutcome("yes")}
-                className={`flex w-full flex-col items-stretch gap-0.5 rounded-xl border px-3 py-2 text-left transition active:scale-[0.98] disabled:opacity-60 ${
-                  isFree
-                    ? detail.myVote === "yes"
-                      ? "border-[var(--theme-yes-border)] bg-[var(--theme-yes-soft)]"
-                      : "border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40"
-                    : stakeSheetOpen && stakeSheetOutcome === "yes"
-                      ? "border-[var(--theme-yes-border)] bg-[var(--theme-yes-soft)]"
-                      : "border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40"
-                }`}
-              >
-                <span className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wide text-[var(--theme-yes)]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--theme-yes)]" />
-                  Yes
-                </span>
-                <span className="flex items-center justify-between pl-2.5 text-[10px] font-bold text-[var(--theme-text-muted)]">
-                  <span>{isFree ? `${yes?.impliedPct ?? 50}%` : `×${(yes?.multiplier ?? 0).toFixed(2)}`}</span>
-                  {isFree && detail.myVote === "yes" ? <Check className="h-3 w-3 text-[var(--theme-yes)]" /> : null}
-                </span>
-              </button>
-              <button
-                type="button"
+              />
+              <PredictionOption
+                side="no"
+                label={no?.label}
+                shortLabel={no?.shortLabel}
+                color={no?.color}
+                iconUrl={no?.iconUrl}
+                description={
+                  no?.description
+                    ? no.description
+                    : isFree
+                      ? `${no?.impliedPct ?? 50}%`
+                      : multiplierLabel(no?.multiplier)
+                }
+                selected={isFree ? detail.myVote === "no" : stakeSheetOpen && stakeSheetOutcome === "no"}
                 disabled={!isOpen || submitting}
                 onClick={() => chooseOutcome("no")}
-                className={`flex w-full flex-col items-stretch gap-0.5 rounded-xl border px-3 py-2 text-left transition active:scale-[0.98] disabled:opacity-60 ${
-                  isFree
-                    ? detail.myVote === "no"
-                      ? "border-[var(--theme-no-border)] bg-[var(--theme-no-soft)]"
-                      : "border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40"
-                    : stakeSheetOpen && stakeSheetOutcome === "no"
-                      ? "border-[var(--theme-no-border)] bg-[var(--theme-no-soft)]"
-                      : "border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40"
-                }`}
-              >
-                <span className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wide text-[var(--theme-no)]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--theme-no)]" />
-                  No
-                </span>
-                <span className="flex items-center justify-between pl-2.5 text-[10px] font-bold text-[var(--theme-text-muted)]">
-                  <span>{isFree ? `${no?.impliedPct ?? 50}%` : `×${(no?.multiplier ?? 0).toFixed(2)}`}</span>
-                  {isFree && detail.myVote === "no" ? <Check className="h-3 w-3 text-[var(--theme-no)]" /> : null}
-                </span>
-              </button>
+              />
             </div>
           </div>
-          <p className="mt-2 text-[10px] leading-relaxed text-[var(--theme-text-muted)]">
-            {isFree ? "One vote per account. You can change it before close." : "Tap a side to choose your stake."}
-          </p>
+          {isFree && (
+            <p className="mt-2 text-[10px] leading-relaxed text-[var(--theme-text-muted)]">
+              One vote per account. You can change it before close.
+            </p>
+          )}
         </section>
 
         {detail.myStake > 0 && (
-          <div className="flex items-center justify-between gap-2 border-t border-[var(--theme-card-border)] px-3.5 py-3">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-3">
             <div className="min-w-0">
               <p className="text-[9px] font-black uppercase tracking-wider text-[var(--theme-text-muted)]">
                 Your position
@@ -778,7 +950,7 @@ export default function MarketsView({
         )}
 
         {detail.rulesText && (
-          <details className="group border-t border-[var(--theme-card-border)] px-3.5 py-3">
+          <details className="group px-3.5 py-3">
             <summary className="flex cursor-pointer list-none items-center justify-between text-[10.5px] font-bold text-[var(--theme-text-muted)]">
               <span>Rules</span>
               <span className="transition-transform group-open:rotate-180">▾</span>
@@ -790,7 +962,7 @@ export default function MarketsView({
         )}
 
         {myPositions.length > 1 && (
-          <div className="border-t border-[var(--theme-card-border)] px-3.5 py-3">
+          <div className="px-3.5 py-3">
             <h3 className="text-[9.5px] font-black uppercase tracking-wider text-[var(--theme-text-muted)]">
               Your positions
             </h3>
@@ -820,11 +992,11 @@ export default function MarketsView({
         )}
 
         {(detail.description || detail.resolutionSourceUrl) && (
-          <div className="border-t border-[var(--theme-card-border)] px-3.5 py-3">
+          <div className="px-3.5 py-3">
             {detail.description && (
               <section className="space-y-1">
                 <h3 className="text-[9px] font-black uppercase tracking-wider text-[var(--theme-text-muted)]">
-                  About this poll
+                  Details
                 </h3>
                 <p className="whitespace-pre-line break-words text-[11px] leading-relaxed text-[var(--theme-text)]">
                   {detail.description}
@@ -841,7 +1013,7 @@ export default function MarketsView({
                 <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--theme-primary)]" />
                 <span className="min-w-0">
                   <span className="block text-[9px] font-black uppercase tracking-wider text-[var(--theme-text-muted)]">
-                    Resolution source
+                    Source
                   </span>
                   <span className="mt-0.5 block break-words text-[11px] font-semibold text-[var(--theme-primary)] group-hover:underline">
                     {detail.resolutionSourceUrl}
@@ -852,126 +1024,246 @@ export default function MarketsView({
           </div>
         )}
 
-        <AnimatePresence>
-          {stakeSheetOpen && selected && selected.mode === "staked" && selected.status === "open" && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 backdrop-blur-[2px] sm:items-end"
-              onClick={closeStakeSheet}
-            >
+        {createPortal(
+          <AnimatePresence>
+            {stakeSheetOpen && selected && selected.mode === "staked" && selected.status === "open" && (
               <motion.div
-                initial={reduceMotion ? { opacity: 0 } : { y: "100%" }}
-                animate={reduceMotion ? { opacity: 1 } : { y: 0 }}
-                exit={reduceMotion ? { opacity: 0 } : { y: "100%" }}
-                transition={reduceMotion ? { duration: 0.15 } : { type: "spring", duration: 0.34, bounce: 0.06 }}
-                onClick={(event) => event.stopPropagation()}
-                role="dialog"
-                aria-modal="true"
-                aria-label={`Stake on ${stakeSheetOutcome === "yes" ? "Yes" : "No"}`}
-                className="relative max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-t-[28px] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] shadow-[0_-24px_64px_rgba(0,0,0,0.45)]"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 backdrop-blur-[2px] sm:items-end"
+                onClick={closeStakeSheet}
               >
-                <div className="mx-auto mb-2 h-1.5 w-10 shrink-0 rounded-full bg-[var(--theme-card-border)]" />
+                <motion.div
+                  initial={reduceMotion ? { opacity: 0 } : { y: "100%" }}
+                  animate={reduceMotion ? { opacity: 1 } : { y: 0 }}
+                  exit={reduceMotion ? { opacity: 0 } : { y: "100%" }}
+                  transition={reduceMotion ? { duration: 0.15 } : { type: "spring", bounce: 0.1, duration: 0.36 }}
+                  onClick={(event) => event.stopPropagation()}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Place a stake"
+                  className="relative flex h-[75dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-[28px] border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] shadow-[0_-24px_64px_rgba(0,0,0,0.35)]"
+                >
+                  <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-[var(--theme-card-border)]" />
 
-                <div className="flex items-start gap-3">
-                  <PollAvatar image={selected.image} question={selected.question} size="2.75rem" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-[14px] font-display font-black leading-snug text-[var(--theme-text)]">
-                        Stake on {stakeSheetOutcome === "yes" ? "Yes" : "No"}
+                  <div className="flex items-start gap-3 px-4 pt-2">
+                    <PollAvatar image={selected.image} question={selected.question} size="3.25rem" />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-[17px] font-display font-black leading-[1.25] text-[var(--theme-primary)]">
+                        {selected.question}
                       </h3>
+                      <p className="mt-1 text-[10px] font-semibold text-[var(--theme-text-muted)]">
+                        #{selected.category} · <CountdownFlow closesAt={selected.closesAt} now={now} />
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={closeStakeSheet}
+                      aria-label="Close stake sheet"
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70 transition active:scale-95"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto px-4 pb-4">
+                    {stakeReceipt ? (
+                      <div className="flex h-full flex-col items-center justify-center py-8 text-center">
+                        <span className="grid h-14 w-14 place-items-center rounded-full bg-[var(--theme-primary)]/15 text-[var(--theme-primary)]">
+                          <Check className="h-7 w-7" />
+                        </span>
+                        <h4 className="mt-4 font-display text-lg font-black">Stake placed</h4>
+                        <p className="mt-1 text-[11px] text-[var(--theme-text-muted)]">
+                          {formatCurrency(stakeReceipt.amount)} on{" "}
+                          <span className="font-bold text-[var(--theme-text)]">
+                            {stakeReceipt.outcomeKey === "yes"
+                              ? yes?.shortLabel || yes?.label || "Yes"
+                              : no?.shortLabel || no?.label || "No"}
+                          </span>
+                        </p>
+                        <div className="mt-4 w-full max-w-[18rem] space-y-1.5 rounded-2xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-3 text-left text-[11px]">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="opacity-60">Staked</span>
+                            <span className="font-bold tabular-nums">{formatCurrency(stakeReceipt.amount)}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="opacity-60">Balance</span>
+                            <span className="font-bold tabular-nums">
+                              {typeof stakeReceipt.balance === "number" ? formatCurrency(stakeReceipt.balance) : "—"}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="opacity-60">Payout if it closes now</span>
+                            <span className="font-bold tabular-nums">{formatCurrency(stakeReceipt.payoutPreview)}</span>
+                          </div>
+                        </div>
+                        <p className="mt-3 max-w-[16rem] text-[10px] leading-relaxed text-[var(--theme-text-muted)]">
+                          Your position is open. It settles when the poll closes and the outcome is resolved.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <Tabs
+                          value={stakeSheetOutcome}
+                          onValueChange={(next) => {
+                            if (next !== "yes" && next !== "no") return;
+                            setStakeSheetOutcome(next);
+                            setStakeError("");
+                          }}
+                        >
+                          <TabsList
+                            aria-label="Choose a side"
+                            className="mt-3 flex justify-center gap-4 border-b border-[var(--theme-card-border)]"
+                          >
+                            <TabsTab
+                              value="yes"
+                              style={{
+                                color: yes?.color || "var(--theme-yes)",
+                                borderColor:
+                                  stakeSheetOutcome === "yes" ? yes?.color || "var(--theme-yes)" : "transparent"
+                              }}
+                              className="relative -mb-px flex items-center gap-1.5 border-b-2 px-1 pb-2 text-[12px] font-black uppercase tracking-wider"
+                            >
+                              {yes?.shortLabel || yes?.label || "Yes"}{" "}
+                              <span className="text-[9px] opacity-70">{multiplierLabel(yes?.multiplier)}</span>
+                            </TabsTab>
+                            <TabsTab
+                              value="no"
+                              style={{
+                                color: no?.color || "var(--theme-no)",
+                                borderColor: stakeSheetOutcome === "no" ? no?.color || "var(--theme-no)" : "transparent"
+                              }}
+                              className="relative -mb-px flex items-center gap-1.5 border-b-2 px-1 pb-2 text-[12px] font-black uppercase tracking-wider"
+                            >
+                              {no?.shortLabel || no?.label || "No"}{" "}
+                              <span className="text-[9px] opacity-70">{multiplierLabel(no?.multiplier)}</span>
+                            </TabsTab>
+                          </TabsList>
+                        </Tabs>
+
+                        {(stakeSheetOutcome === "yes" ? yes?.description : no?.description) && (
+                          <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--theme-text-muted)]">
+                            {stakeSheetOutcome === "yes" ? yes?.description : no?.description}
+                          </p>
+                        )}
+
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                          <div className="rounded-2xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-3 py-2.5">
+                            <p className="text-[9px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)]">
+                              Multiplier
+                            </p>
+                            <p
+                              className={`mt-0.5 text-[16px] font-black tabular-nums ${
+                                stakeSheetOutcome === "yes" ? "text-[var(--theme-yes)]" : "text-[var(--theme-no)]"
+                              }`}
+                            >
+                              {multiplierLabel(sheetPreview.multiplier)}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-3 py-2.5">
+                            <p className="text-[9px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)]">
+                              If it closed now
+                            </p>
+                            <p className="mt-0.5 text-[16px] font-black tabular-nums text-[var(--theme-text)]">
+                              {sheetPreview.payout > 0 ? formatCurrency(sheetPreview.payout) : "—"}
+                            </p>
+                          </div>
+                        </div>
+
+                        <label className="mt-3 block text-[9.5px] font-black uppercase tracking-wider text-[var(--theme-text-muted)]">
+                          Amount
+                        </label>
+                        <input
+                          autoFocus
+                          inputMode="numeric"
+                          value={stakeAmount}
+                          onChange={(event) => setStakeAmount(event.target.value.replace(/[^0-9]/g, ""))}
+                          placeholder={`Min ${formatCurrency(selected.minStake)}`}
+                          className="mt-1 h-12 w-full rounded-2xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-3 text-lg font-black tabular-nums text-[var(--theme-text)] outline-none transition-colors focus:border-[var(--theme-primary)]"
+                        />
+
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {[1_000, 5_000, 10_000].map((chip) => (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() =>
+                                setStakeAmount((current) => {
+                                  const base = Math.floor(Number(current) || 0);
+                                  return String(base === 0 ? chip : base + chip);
+                                })
+                              }
+                              className="h-8 rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-2.5 text-[10.5px] font-bold text-[var(--theme-text)] transition active:scale-95"
+                            >
+                              +{chip / 1_000}k
+                            </button>
+                          ))}
+                        </div>
+
+                        {stakeError && (
+                          <p className="mt-2 text-[10.5px] font-semibold text-[var(--theme-no)]">{stakeError}</p>
+                        )}
+
+                        {Number(stakeAmount) > balance && (
+                          <button
+                            type="button"
+                            onClick={onNavigateToDeposit}
+                            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--theme-primary)] px-3 py-2 text-[10.5px] font-bold text-[var(--theme-primary)]"
+                          >
+                            Add funds
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="shrink-0 border-t border-[var(--theme-card-border)] bg-[var(--theme-bg)] px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-2.5">
+                    {stakeReceipt ? (
                       <button
                         type="button"
                         onClick={closeStakeSheet}
-                        aria-label="Close stake sheet"
-                        className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70 active:scale-95"
+                        className="flex h-11 w-full items-center justify-center rounded-2xl bg-[var(--theme-primary)] text-[12px] font-black uppercase tracking-wider text-[var(--theme-on-primary)] transition active:scale-[0.99]"
                       >
-                        <X className="h-4 w-4" />
+                        Done
                       </button>
-                    </div>
-                    <p className="mt-1 line-clamp-1 text-[10.5px] leading-relaxed text-[var(--theme-text-muted)]">
-                      {selected.question}
-                    </p>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={submitting || !stakeAmount || Number(stakeAmount) > balance}
+                          onClick={() => void placeStake(stakeSheetOutcome, Math.floor(Number(stakeAmount)))}
+                          style={{
+                            backgroundColor:
+                              stakeSheetOutcome === "yes"
+                                ? yes?.color || "var(--theme-yes)"
+                                : no?.color || "var(--theme-no)"
+                          }}
+                          className="flex h-11 w-full items-center justify-center rounded-2xl text-[12px] font-black uppercase tracking-wider text-white transition active:scale-[0.99] disabled:opacity-50"
+                        >
+                          {submitting
+                            ? "Placing stake…"
+                            : `Stake ${
+                                stakeSheetOutcome === "yes"
+                                  ? yes?.shortLabel || yes?.label || "Yes"
+                                  : no?.shortLabel || no?.label || "No"
+                              }`}
+                        </button>
+                        <p className="mt-1.5 text-center text-[9px] text-[var(--theme-text-muted)]">
+                          {formatCurrency(balance)} available · min {formatCurrency(selected.minStake)} · you can lose
+                          this stake
+                        </p>
+                      </>
+                    )}
                   </div>
-                </div>
-
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <div className="rounded-xl bg-[var(--theme-bg)]/40 px-2.5 py-2">
-                    <p className="text-[9px] font-semibold text-[var(--theme-text-muted)]">Multiplier</p>
-                    <p className="text-[13px] font-black tabular-nums text-[var(--theme-primary)]">
-                      ×{sheetPreview.multiplier.toFixed(2)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-[var(--theme-bg)]/40 px-2.5 py-2">
-                    <p className="text-[9px] font-semibold text-[var(--theme-text-muted)]">If it closes now</p>
-                    <p className="text-[13px] font-black tabular-nums text-[var(--theme-text)]">
-                      {sheetPreview.payout > 0 ? formatCurrency(sheetPreview.payout) : "—"}
-                    </p>
-                  </div>
-                </div>
-
-                <label className="mt-3 block text-[9.5px] font-black uppercase tracking-wider text-[var(--theme-text-muted)]">
-                  Amount
-                </label>
-                <input
-                  autoFocus
-                  inputMode="numeric"
-                  value={stakeAmount}
-                  onChange={(event) => setStakeAmount(event.target.value.replace(/[^0-9]/g, ""))}
-                  placeholder={`Min ${formatCurrency(selected.minStake)}`}
-                  className="mt-1 h-10 w-full rounded-xl border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 px-3 text-base font-black tabular-nums text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)]"
-                />
-
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {[1_000, 5_000, 10_000].map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() =>
-                        setStakeAmount((current) => {
-                          const base = Math.floor(Number(current) || 0);
-                          return String(base === 0 ? chip : base + chip);
-                        })
-                      }
-                      className="h-8 rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40 px-2.5 text-[10.5px] font-bold text-[var(--theme-text)] active:scale-95"
-                    >
-                      +{chip / 1_000}k
-                    </button>
-                  ))}
-                </div>
-
-                {stakeError && <p className="mt-2 text-[10.5px] font-semibold text-[var(--theme-no)]">{stakeError}</p>}
-
-                {Number(stakeAmount) > balance && (
-                  <button
-                    type="button"
-                    onClick={onNavigateToDeposit}
-                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--theme-primary)] px-3 py-2 text-[10.5px] font-bold text-[var(--theme-primary)]"
-                  >
-                    Add funds
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={submitting || !stakeAmount || Number(stakeAmount) > balance}
-                  onClick={() => void placeStake(stakeSheetOutcome, Math.floor(Number(stakeAmount)))}
-                  className={`mt-2.5 flex h-10 w-full items-center justify-center rounded-xl text-[11px] font-black uppercase tracking-wider text-white transition disabled:opacity-50 ${
-                    stakeSheetOutcome === "yes" ? "bg-[var(--theme-yes)]" : "bg-[var(--theme-no)]"
-                  }`}
-                >
-                  {submitting ? "Placing stake…" : `Stake ${stakeSheetOutcome === "yes" ? "Yes" : "No"}`}
-                </button>
-                <p className="mt-2 text-center text-[9px] text-[var(--theme-text-muted)]">
-                  {formatCurrency(balance)} available · min {formatCurrency(selected.minStake)}
-                </p>
+                </motion.div>
               </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
       </div>
     );
   }
@@ -980,23 +1272,31 @@ export default function MarketsView({
 
   return (
     <div className="w-full space-y-3 px-1.5 pb-4">
-      {view === "markets" && categories.length > 0 && (
-        <div className="flex gap-3 overflow-x-auto border-b border-[var(--theme-card-border)] pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {["All", ...categories].map((category) => (
-            <button
-              key={category}
-              type="button"
-              onClick={() => setActiveCategory(category)}
-              aria-pressed={activeCategory === category}
-              className={`relative shrink-0 px-1 pb-1.5 text-[11px] font-bold transition after:absolute after:inset-x-0 after:-bottom-px after:h-[2px] after:rounded-full after:transition-colors ${
-                activeCategory === category
-                  ? "text-[var(--theme-primary)] after:bg-[var(--theme-primary)]"
-                  : "text-[var(--theme-text-muted)] after:bg-transparent"
-              }`}
-            >
-              {category}
-            </button>
-          ))}
+      {view === "markets" && myOpenPositions.length > 0 && (
+        <button
+          type="button"
+          onClick={() => switchView("positions")}
+          className="flex w-full items-center gap-3 rounded-[18px] bg-[var(--theme-raised-bg)] px-3.5 py-3 text-left transition active:scale-[0.99]"
+        >
+          <BrandLogo siteConfig={siteConfig} className="flex h-9 w-9 shrink-0 items-center justify-center" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-black leading-tight text-[var(--theme-text)]">
+              {myOpenPositions.length} open position{myOpenPositions.length === 1 ? "" : "s"}
+            </span>
+            <span className="mt-0.5 block text-[10.5px] font-semibold text-[var(--theme-text-muted)]">
+              View bets
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--theme-text)]" />
+        </button>
+      )}
+
+      {view === "markets" && (
+        <div className="space-y-2">
+          <CategoryTabs items={categoryItems} active={activeCategory} onSelect={setActiveCategory} />
+          {activeCategory !== "All" && (
+            <SubcategoryTabs items={subcategories} active={activeSubcategory} onSelect={setActiveSubcategory} />
+          )}
         </div>
       )}
 
@@ -1022,16 +1322,25 @@ export default function MarketsView({
                 type="button"
                 onClick={() => setPositionsTab(tab)}
                 aria-pressed={positionsTab === tab}
-                className={`relative -mb-px px-1 pb-2 text-[11px] font-bold transition after:absolute after:inset-x-0 after:-bottom-px after:h-[2px] after:rounded-full after:transition-colors ${
+                className={`relative -mb-px px-1 pb-2 text-[11px] font-bold transition-colors duration-300 ${
                   positionsTab === tab
-                    ? "text-[var(--theme-primary)] after:bg-[var(--theme-primary)]"
-                    : "text-[var(--theme-text-muted)] after:bg-transparent"
+                    ? "text-[var(--theme-text)]"
+                    : "text-[var(--theme-text-muted)]"
                 }`}
               >
                 {tab === "open" ? "Open tickets" : "Closed tickets"}
                 <span className="ml-1 opacity-60">
                   {tab === "open" ? myOpenPositions.length : settledPositions.length}
                 </span>
+                {positionsTab === tab && (
+                  <motion.span
+                    layoutId="positions-tab-underline"
+                    className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[var(--theme-text)]"
+                    transition={
+                      reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 40 }
+                    }
+                  />
+                )}
               </button>
             ))}
           </div>
@@ -1070,7 +1379,13 @@ export default function MarketsView({
             </div>
           )}
 
-          <AnimatePresence initial={false}>
+          <motion.div
+            key={positionsTab}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: reduceMotion ? 0.01 : 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="space-y-2"
+          >
             {shownPositions.map((position) => (
               <PositionCard
                 key={position.id}
@@ -1080,7 +1395,7 @@ export default function MarketsView({
                 onOpen={openPosition}
               />
             ))}
-          </AnimatePresence>
+          </motion.div>
 
           {positionsTab === "open" && myOpenPositions.length > 0 && (
             <p className="px-1 text-[9.5px] leading-relaxed text-[var(--theme-text-muted)]">
@@ -1114,18 +1429,23 @@ export default function MarketsView({
             </div>
           )}
 
-          <AnimatePresence initial={false}>
-            {visiblePolls.map((poll, index) => (
+          <motion.div
+            key={`${activeCategory}-${activeSubcategory}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: reduceMotion ? 0.01 : 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="space-y-2"
+          >
+            {visiblePolls.map((poll) => (
               <PollCard
                 key={poll.id}
                 poll={poll}
                 now={now}
-                formatCurrency={formatCurrency}
+                formatCompact={formatCompact}
                 onOpen={openDetail}
-                index={index}
               />
             ))}
-          </AnimatePresence>
+          </motion.div>
         </div>
       )}
     </div>

@@ -5,6 +5,10 @@
  */
 import { useState } from "react";
 import { toast } from "sonner";
+import { Button } from "@ui-sdk/react/button";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { Input } from "@ui-sdk/react/input";
+import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { useCurrency } from "../../../currency";
 import type { PollSnapshot } from "../../../types";
 
@@ -65,41 +69,49 @@ export default function ResolutionPanel({ poll, resolutions, onChanged }: Resolu
         <>
           {!active && poll.status !== "settled" && (
             <div className="space-y-2">
-              <div className="flex gap-1.5">
-                {(["yes", "no"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setOutcomeKey(key)}
-                    className={`flex-1 rounded-lg border px-2 py-1.5 text-[10px] font-black uppercase tracking-wider transition ${
-                      outcomeKey === key
-                        ? key === "yes"
-                          ? "border-[var(--theme-yes-border)] bg-[var(--theme-yes-soft)] text-[var(--theme-yes)]"
-                          : "border-[var(--theme-no-border)] bg-[var(--theme-no-soft)] text-[var(--theme-no)]"
-                        : "border-[var(--theme-card-border)] text-[var(--theme-text)] opacity-70"
-                    }`}
-                  >
-                    {key}
-                  </button>
-                ))}
-              </div>
-              <input
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="Resolution note (why this outcome)"
-                className="w-full rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 px-2.5 py-1.5 text-[10px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)]"
-              />
-              <div className="flex gap-1.5">
-                <input
-                  value={bond}
-                  onChange={(event) => setBond(event.target.value.replace(/[^0-9]/g, ""))}
-                  placeholder="Bond (optional)"
-                  inputMode="numeric"
-                  className="w-24 rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 px-2.5 py-1.5 text-[10px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-primary)]"
+              <SegmentedControl
+                aria-label="Proposed outcome"
+                value={outcomeKey}
+                onValueChange={(value) => setOutcomeKey(value === "no" ? "no" : "yes")}
+                className="relative grid grid-cols-2 rounded-lg border border-[var(--theme-card-border)] p-0.5"
+              >
+                <SegmentedControlIndicator className="rounded-md bg-[var(--theme-primary)]" />
+                <SegmentedControlItem
+                  value="yes"
+                  className="relative z-10 rounded-md px-2 py-1.5 text-[10px] font-black uppercase tracking-wider text-[var(--theme-yes)] data-[checked]:text-white"
+                >
+                  Yes
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  value="no"
+                  className="relative z-10 rounded-md px-2 py-1.5 text-[10px] font-black uppercase tracking-wider text-[var(--theme-no)] data-[checked]:text-white"
+                >
+                  No
+                </SegmentedControlItem>
+              </SegmentedControl>
+
+              <Field>
+                <FieldLabel className="sr-only">Resolution note</FieldLabel>
+                <Input
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  placeholder="Resolution note (why this outcome)"
+                  className="h-8 w-full rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 text-[10px]"
                 />
-                <button
-                  type="button"
-                  disabled={busy}
+              </Field>
+
+              <div className="flex gap-1.5">
+                <Field className="w-24 shrink-0">
+                  <FieldLabel className="sr-only">Bond</FieldLabel>
+                  <Input
+                    value={bond}
+                    onChange={(event) => setBond(event.target.value.replace(/[^0-9]/g, ""))}
+                    placeholder="Bond"
+                    inputMode="numeric"
+                    className="h-8 w-full rounded-lg border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/50 text-[10px]"
+                  />
+                </Field>
+                <Button
                   onClick={() =>
                     void call(`/api/admin/polls/${poll.id}/resolution`, {
                       outcomeKey,
@@ -107,10 +119,11 @@ export default function ResolutionPanel({ poll, resolutions, onChanged }: Resolu
                       bond: Number(bond) || 0
                     })
                   }
-                  className="flex-1 rounded-lg bg-[var(--theme-primary)] px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-60"
+                  disabled={busy}
+                  className="h-8 flex-1 rounded-lg px-2.5 text-[10px] font-bold"
                 >
                   {busy ? "Proposing…" : "Propose resolution"}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -134,47 +147,43 @@ export default function ResolutionPanel({ poll, resolutions, onChanged }: Resolu
               )}
               <div className="flex flex-wrap gap-1.5">
                 {active.status === "proposed" && (
-                  <button
-                    type="button"
-                    disabled={busy}
+                  <Button
                     onClick={() => void call(`/api/admin/resolutions/${active.id}/confirm`)}
-                    className="rounded-lg bg-[var(--theme-primary)] px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-60"
+                    disabled={busy}
+                    className="h-7 rounded-lg px-2.5 text-[10px] font-bold"
                   >
                     Confirm
-                  </button>
+                  </Button>
                 )}
                 {active.status === "confirmed" && (
-                  <button
-                    type="button"
-                    disabled={busy}
+                  <Button
                     onClick={() =>
                       void call(`/api/admin/resolutions/${active.id}/challenge`, { note: "Admin challenge" })
                     }
-                    className="rounded-lg border border-amber-500/40 px-2.5 py-1.5 text-[10px] font-bold text-amber-500 disabled:opacity-60"
+                    disabled={busy}
+                    className="h-7 rounded-lg border border-amber-500/40 px-2.5 text-[10px] font-bold text-amber-500"
                   >
                     Challenge
-                  </button>
+                  </Button>
                 )}
                 {active.status === "confirmed" &&
                   active.challengeDeadline &&
                   new Date(active.challengeDeadline).getTime() <= Date.now() && (
-                    <button
-                      type="button"
-                      disabled={busy}
+                    <Button
                       onClick={() => void call(`/api/admin/resolutions/${active.id}/finalize`)}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-60"
+                      disabled={busy}
+                      className="h-7 rounded-lg bg-emerald-600 px-2.5 text-[10px] font-bold text-white"
                     >
                       Finalize
-                    </button>
+                    </Button>
                   )}
-                <button
-                  type="button"
-                  disabled={busy}
+                <Button
                   onClick={() => void call(`/api/admin/resolutions/${active.id}/cancel`)}
-                  className="rounded-lg border border-[var(--theme-card-border)] px-2.5 py-1.5 text-[10px] font-bold text-[var(--theme-text)] disabled:opacity-60"
+                  disabled={busy}
+                  className="h-7 rounded-lg border border-[var(--theme-card-border)] px-2.5 text-[10px] font-bold text-[var(--theme-text)]"
                 >
                   Cancel
-                </button>
+                </Button>
               </div>
             </div>
           )}

@@ -43,6 +43,8 @@ export interface CurrencyContextValue {
   exchangeRate: number;
   /** Formats a UGX amount into this viewer's currency. */
   formatCurrency: (amountUgx: number) => string;
+  /** Formats a UGX amount shortform (1k, 500k, 2M) for pills and chips. */
+  formatCompact: (amountUgx: number) => string;
   /** Formats a UGX amount as a bare number in this viewer's currency (no symbol). */
   formatAmount: (amountUgx: number) => string;
   /** The active currency's symbol, for labels that need it separately. */
@@ -82,6 +84,30 @@ function formatAmountIn(currency: Currency, amountUgx: number, exchangeRate: num
     return Math.round(value).toLocaleString("en-US");
   }
   return formatConverted(value, exchangeRate);
+}
+
+/**
+ * Shortform for space-constrained pills: 1k, 500k, 2M.
+ *
+ * One decimal below 100 of a unit (1.5k), whole numbers above it (500k), and
+ * the unit is bumped before the value can read "1000k". Never used where the
+ * exact amount matters (balances, receipts) — only for volume and chip labels.
+ */
+export function compactNumber(value: number): string {
+  const abs = Math.abs(Number.isFinite(value) ? value : 0);
+  const sign = value < 0 ? "-" : "";
+  const oneDecimal = (n: number) => String(n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+  if (abs >= 999_950_000) return `${sign}${oneDecimal(abs / 1_000_000_000)}B`;
+  if (abs >= 999_950) return `${sign}${oneDecimal(abs / 1_000_000)}M`;
+  if (abs >= 1_000) return `${sign}${oneDecimal(abs / 1_000)}k`;
+  return `${sign}${Math.round(abs)}`;
+}
+
+export function formatCompactIn(currency: Currency, amountUgx: number, exchangeRate: number): string {
+  const value = Number.isFinite(amountUgx) ? amountUgx : 0;
+  if (currency === "UGX") return `UGX ${compactNumber(value)}`;
+  const rate = exchangeRate > 0 ? exchangeRate : EXCHANGE_RATE;
+  return `$${compactNumber(value / rate)}`;
 }
 
 /**
@@ -291,6 +317,7 @@ export function buildCurrencyValue(
     setPreference: options?.setPreference ?? (() => {}),
     exchangeRate: rate,
     formatCurrency: (amountUgx: number) => formatIn(currency, amountUgx, rate),
+    formatCompact: (amountUgx: number) => formatCompactIn(currency, amountUgx, rate),
     formatAmount: (amountUgx: number) => formatAmountIn(currency, amountUgx, rate),
     unitLabel: currency === "UGX" ? "UGX" : "$"
   };
