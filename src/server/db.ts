@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { ensureDatabaseSchema, ensureUsernameUniqueIndex, getDb, schema } from "../db/index";
 import { and, eq, desc, asc, isNull, inArray, ne, or, sql } from "drizzle-orm";
-import { UserProfile, ChatMessage, ReferralStat, NotificationItem, SiteConfig } from "../types";
+import { UserProfile, ReferralStat, NotificationItem, SiteConfig } from "../types";
 import { sanitizeSiteConfig } from "../utils/themeTokens";
 import { normalizePollCategories } from "../utils/pollCategories";
 import { canonicalTypeOf, normalizeExternalReference } from "../utils/transactionMeta";
@@ -335,22 +335,6 @@ export async function seedDatabaseIfEmpty() {
 
   const affected = Number(reconciliation?.[0]?.affectedRows || 0);
   if (affected > 0) console.warn(`[Database] Reconciled successful deposits for ${affected} account(s).`);
-
-  // One balance. Older releases split money across users.points (withdrawable)
-  // and users.recharge_balance (trading capital). Every credit and debit now
-  // uses points, so the trading capital is folded in once and the legacy
-  // column is left at zero. The WHERE makes the sweep idempotent, so a restart
-  // can never credit the same shilling twice.
-  const folded = (await drizzleDb.execute(sql`
-    UPDATE users
-    SET points = points + recharge_balance,
-        recharge_balance = 0
-    WHERE recharge_balance <> 0
-  `)) as any;
-  const foldedAccounts = Number(folded?.[0]?.affectedRows || 0);
-  if (foldedAccounts > 0) {
-    console.warn(`[Database] Folded the trading capital into the one balance for ${foldedAccounts} account(s).`);
-  }
 
   // Auto-create the profile picture for accounts that predate the avatar
   // column. Only fills an empty (or old unavatar) value, so a user's own
@@ -1335,84 +1319,6 @@ export async function getReferreeStatsList(phoneOrCode: string): Promise<Referra
   return stats;
 }
 
-export async function getChatMessages(roomId: string = "global"): Promise<ChatMessage[]> {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      const rows = await drizzleDb
-        .select()
-        .from(schema.chatMessages)
-        .where(eq(schema.chatMessages.roomId, roomId))
-        .orderBy(asc(schema.chatMessages.timestamp))
-        .limit(500);
-      if (rows.length > 0) {
-        return rows.map((r) => ({
-          id: r.id,
-          roomId: r.roomId,
-          sender: r.sender,
-          senderName: r.senderName,
-          text: r.text,
-          image: r.image || undefined,
-          timestamp: r.timestamp
-        }));
-      }
-    } catch (err) {
-      console.warn("[Database] getChatMessages error:", err);
-    }
-  }
-  return [];
-}
-
-export async function sendChatMessage(
-  roomIdOrMsg: any,
-  sender?: string,
-  senderName?: string,
-  text?: string,
-  image?: string
-): Promise<ChatMessage> {
-  let msg: ChatMessage;
-  if (typeof roomIdOrMsg === "object" && roomIdOrMsg !== null) {
-    msg = {
-      id: "msg_" + crypto.randomBytes(8).toString("hex"),
-      roomId: roomIdOrMsg.roomId || "global",
-      sender: roomIdOrMsg.sender,
-      senderName: roomIdOrMsg.senderName,
-      text: roomIdOrMsg.text || "",
-      image: roomIdOrMsg.image,
-      timestamp: new Date().toISOString()
-    };
-  } else {
-    msg = {
-      id: "msg_" + crypto.randomBytes(8).toString("hex"),
-      roomId: roomIdOrMsg || "global",
-      sender: sender || "",
-      senderName: senderName || "",
-      text: text || "",
-      image,
-      timestamp: new Date().toISOString()
-    };
-  }
-
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      await drizzleDb.insert(schema.chatMessages).values({
-        id: msg.id,
-        roomId: msg.roomId,
-        sender: msg.sender,
-        senderName: msg.senderName,
-        text: msg.text,
-        image: msg.image || null,
-        timestamp: msg.timestamp
-      });
-    } catch (err) {
-      console.warn("[Database] sendChatMessage error:", err);
-    }
-  }
-
-  return msg;
-}
-
 export async function fetchSystemDashboardStats() {
   const drizzleDb = requireDatabase("load dashboard statistics");
   try {
@@ -1776,12 +1682,6 @@ export async function completeSuccessfulDeposit(
       "deposit",
       settledAmount
     );
-    await sendChatMessage({
-      roomId: "shared",
-      sender: "system",
-      senderName: "SYSTEM BROADCAST",
-      text: `User ${settledTransaction.userId.slice(0, 4)}*** topped up ${depositLabel}!`
-    });
   }
   return settledUser;
 }
@@ -1863,12 +1763,6 @@ export async function completeSuccessfulWithdrawal(txId: string): Promise<any> {
       "withdraw",
       settledPayoutAmount
     );
-    await sendChatMessage({
-      roomId: "shared",
-      sender: "system",
-      senderName: "SYSTEM BROADCAST",
-      text: `User ${userId.slice(0, 4)}*** received ${settledLabel}!`
-    });
   }
   return { status: "SUCCESSFUL", profile };
 }
@@ -1946,7 +1840,6 @@ export async function flushDatabase(): Promise<{ success: boolean; deletedCount:
   if (!drizzleDb) throw new Error("Database not connected");
   const tables = [
     schema.notifications,
-    schema.chatMessages,
     schema.transactions,
     schema.giftCodes,
     schema.announcements,
@@ -2359,36 +2252,6 @@ export async function adminDeleteAnnouncement(id: string) {
   if (drizzleDb) {
     await drizzleDb.delete(schema.announcements).where(eq(schema.announcements.id, id));
   }
-}
-
-export async function adminGetChatConversations() {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    const rows = await drizzleDb.select().from(schema.chatMessages);
-    const directMsgs = rows.filter((m) => m.roomId && m.roomId.startsWith("direct_"));
-    const convoMap = new Map<
-      string,
-      { roomId: string; userPhone: string; userName: string; lastMessage: string; lastTimestamp: string }
-    >();
-
-    for (const msg of directMsgs) {
-      const userPhone = msg.roomId.replace("direct_", "");
-      const existing = convoMap.get(msg.roomId);
-      if (!existing || new Date(msg.timestamp).getTime() > new Date(existing.lastTimestamp).getTime()) {
-        convoMap.set(msg.roomId, {
-          roomId: msg.roomId,
-          userPhone,
-          userName: msg.senderName || userPhone,
-          lastMessage: msg.text || (msg.image ? "[Attachment Image]" : ""),
-          lastTimestamp: msg.timestamp
-        });
-      }
-    }
-    return Array.from(convoMap.values()).sort(
-      (a, b) => new Date(b.lastTimestamp).getTime() - new Date(a.lastTimestamp).getTime()
-    );
-  }
-  return [];
 }
 
 // Site config is read on every authenticated request (session verification

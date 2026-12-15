@@ -305,16 +305,6 @@ export interface ReferralStat {
   activeProductsCount?: number;
 }
 
-export interface ChatMessage {
-  id: string;
-  roomId: string; // "shared" or "direct_<userPhone>"
-  sender: string; // userPhone or "admin" or "system"
-  senderName: string;
-  text: string;
-  image?: string; // base64 or illustration URL
-  timestamp: string; // ISO string
-}
-
 export interface SystemStats {
   totalUsers: number;
   totalSubscribedPoints: number;

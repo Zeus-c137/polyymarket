@@ -6,9 +6,6 @@ export type TransactionType =
   | "gift_code"
   | "referral_signup_bonus"
   | "referral_level_income"
-  | "vip_task"
-  | "product_activation"
-  | "daily_yield"
   | "poll_stake"
   | "poll_payout"
   | "poll_refund"
@@ -17,14 +14,11 @@ export type TransactionType =
 export const TRANSACTION_LABELS: Record<TransactionType, string> = {
   deposit: "Recharge",
   withdrawal: "Withdrawal",
-  product_activation: "Product",
-  daily_yield: "Income",
   registration_bonus: "Registration Bonus",
   daily_checkin_bonus: "Daily check-in",
   gift_code: "Gift Code",
   referral_signup_bonus: "Referral income",
   referral_level_income: "Referral income",
-  vip_task: "Milestone",
   poll_stake: "Poll stake",
   poll_payout: "Poll payout",
   poll_refund: "Poll refund",
@@ -34,14 +28,11 @@ export const TRANSACTION_LABELS: Record<TransactionType, string> = {
 export const TRANSACTION_ICON_KEYS: Record<TransactionType, string> = {
   deposit: "dollar3d",
   withdrawal: "wallet3d",
-  product_activation: "bag3d",
-  daily_yield: "fire3d",
   registration_bonus: "medal3d",
   daily_checkin_bonus: "calendar3d",
   gift_code: "giftBox3d",
   referral_signup_bonus: "link3d",
   referral_level_income: "link3d",
-  vip_task: "trophy3d",
   poll_stake: "chart3d",
   poll_payout: "trophy3d",
   poll_refund: "wallet3d",
@@ -66,13 +57,6 @@ export const LEGACY_TO_CANONICAL: Record<string, TransactionType> = {
   checkin: "daily_checkin_bonus",
   checkin_bonus: "daily_checkin_bonus",
   voucher: "gift_code",
-  vip_task: "vip_task",
-  gpu: "product_activation",
-  gpu_activation: "product_activation",
-  subscription: "product_activation",
-  yield: "daily_yield",
-  daily: "daily_yield",
-  "daily accumulation": "daily_yield",
 };
 
 export function asMetadataRecord(metadata?: any): Record<string, any> {
@@ -113,21 +97,14 @@ export function migrateLegacyType(rawType: string, metadata?: any): TransactionT
 
 export function getTransactionDisplayMeta(type: string, metadata?: any): {
   label: string;
-  isProductWithName: boolean;
-  productName?: string;
-  productId?: string;
   isReferralLevel: boolean;
   level?: number;
 } {
   const canonical = canonicalTypeOf(type, metadata) as string;
   const m = asMetadataRecord(metadata);
-  const isProductWithName = canonical === "product_activation";
   const isReferralLevel = canonical === "referral_level_income";
   return {
     label: TRANSACTION_LABELS[canonical as TransactionType] ?? "Transaction",
-    isProductWithName,
-    productName: isProductWithName ? String(m.sourceItemName || "") : undefined,
-    productId: isProductWithName ? String(m.sourceItemId || "") : undefined,
     isReferralLevel,
     level: isReferralLevel ? Number(m.level) : undefined,
   };
@@ -140,8 +117,6 @@ const POSITIVE: Record<string, true> = {
   gift_code: true,
   referral_signup_bonus: true,
   referral_level_income: true,
-  vip_task: true,
-  daily_yield: true,
   poll_payout: true,
   poll_refund: true,
 };
@@ -157,9 +132,6 @@ const FILTER_MAP: Record<string, (t: string) => boolean> = {
   referral: (t) => t === "referral_signup_bonus" || t === "referral_level_income",
   checkin: (t) => t === "daily_checkin_bonus",
   voucher: (t) => t === "gift_code",
-  vip_task: (t) => t === "vip_task",
-  product: (t) => t === "product_activation",
-  yield: (t) => t === "daily_yield",
   polls: (t) => t === "poll_stake",
 };
 

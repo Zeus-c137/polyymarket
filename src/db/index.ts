@@ -92,7 +92,6 @@ export async function ensureDatabaseSchema(): Promise<void> {
       referred_by_code VARCHAR(64) DEFAULT '',
       operator VARCHAR(16) DEFAULT 'MTN',
       points DOUBLE NOT NULL DEFAULT 0,
-      recharge_balance DOUBLE NOT NULL DEFAULT 0,
       withdrawn_cash DOUBLE NOT NULL DEFAULT 0,
       total_deposits DOUBLE NOT NULL DEFAULT 0,
       ai_income DOUBLE NOT NULL DEFAULT 0,
@@ -137,16 +136,6 @@ export async function ensureDatabaseSchema(): Promise<void> {
       metadata JSON NULL,
       timestamp VARCHAR(64) NOT NULL,
       INDEX idx_notifications_user_id (user_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-    `CREATE TABLE IF NOT EXISTS chat_messages (
-      id VARCHAR(64) NOT NULL PRIMARY KEY,
-      room_id VARCHAR(64) NOT NULL,
-      sender VARCHAR(64) NOT NULL,
-      sender_name VARCHAR(64) NOT NULL,
-      text TEXT NOT NULL,
-      image TEXT NULL,
-      timestamp VARCHAR(64) NOT NULL,
-      INDEX idx_chat_messages_room_id (room_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     `CREATE TABLE IF NOT EXISTS gift_codes (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -436,33 +425,6 @@ export async function ensureDatabaseSchema(): Promise<void> {
     await connection.query("CREATE UNIQUE INDEX uq_users_email ON users (email)");
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1061) throw error;
-  }
-
-  // Full tx-type migration to canonical names (no users: full migrate).
-  try {
-    await connection.query(`UPDATE transactions SET type = CASE
-      WHEN LOWER(type) IN ('balance','manual') THEN 'deposit'
-      WHEN LOWER(type) = 'deposit' THEN 'deposit'
-      WHEN LOWER(type) IN ('withdraw','withdrawal') THEN 'withdrawal'
-      WHEN LOWER(type) IN ('gift','register','bonus','reward') THEN 'registration_bonus'
-      WHEN LOWER(type) IN ('checkin','checkin_bonus') THEN 'daily_checkin_bonus'
-      WHEN LOWER(type) = 'voucher' THEN 'gift_code'
-      WHEN LOWER(type) = 'referral' AND JSON_EXTRACT(metadata, '$.level') IS NOT NULL AND JSON_EXTRACT(metadata, '$.level') != 'null' THEN 'referral_level_income'
-      WHEN LOWER(type) = 'referral' THEN 'referral_signup_bonus'
-      WHEN LOWER(type) = 'vip_task' THEN 'vip_task'
-      WHEN LOWER(type) IN ('gpu','gpu_activation','subscription') THEN 'product_activation'
-      WHEN LOWER(type) IN ('yield','daily','daily accumulation') THEN 'daily_yield'
-      ELSE type
-    END WHERE LOWER(type) IN (
-      'balance','manual','withdraw','gift','register','bonus','reward',
-      'checkin','checkin_bonus','voucher','referral','gpu','gpu_activation','subscription','yield','daily','daily accumulation'
-    ) OR type IN ('withdrawal','deposit','vip_task')`);
-  } catch (error: any) {
-    if (String(error?.code || "").includes("ER_NO_SUCH_TABLE")) {
-      // table just created above; nothing to migrate
-    } else {
-      throw error;
-    }
   }
 
   try {

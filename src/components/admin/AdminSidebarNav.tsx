@@ -6,7 +6,6 @@ import {
   Home,
   ListChecks,
   LogOut,
-  MessageSquare,
   Plus as PlusIcon,
   Settings as SettingsIcon,
   SlidersHorizontal,
@@ -157,17 +156,6 @@ export default function AdminSidebarNav({ activeTab, pollPath, onLogout, dark = 
           >
             <Bell className="h-4 w-4 shrink-0" />
             Announcements
-          </NavigationMenuLink>
-        </NavigationMenuItem>
-
-        <NavigationMenuItem>
-          <NavigationMenuLink
-            href="#/admin/chat"
-            current={activeTab === "chat"}
-            className={linkClass(activeTab === "chat", dark)}
-          >
-            <MessageSquare className="h-4 w-4 shrink-0" />
-            Support Desk
           </NavigationMenuLink>
         </NavigationMenuItem>
 

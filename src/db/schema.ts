@@ -45,7 +45,6 @@ export const users = mysqlTable(
     referredByCode: varchar("referred_by_code", { length: 64 }).default(""),
     operator: varchar("operator", { length: 16 }).default("MTN"),
     points: double("points").default(0).notNull(), // The account balance (UGX): one purse for everything
-    rechargeBalance: double("recharge_balance").default(0).notNull(), // Legacy column: folded into points at boot, always 0
     withdrawnCash: double("withdrawn_cash").default(0).notNull(),
     totalDeposits: double("total_deposits").default(0).notNull(),
     aiIncome: double("ai_income").default(0).notNull(),
@@ -94,24 +93,7 @@ export const notifications = mysqlTable(
   })
 );
 
-// 5. Chat Messages Table
-export const chatMessages = mysqlTable(
-  "chat_messages",
-  {
-    id: varchar("id", { length: 64 }).primaryKey(),
-    roomId: varchar("room_id", { length: 64 }).notNull(),
-    sender: varchar("sender", { length: 64 }).notNull(),
-    senderName: varchar("sender_name", { length: 64 }).notNull(),
-    text: text("text").notNull(),
-    image: text("image"),
-    timestamp: varchar("timestamp", { length: 64 }).notNull()
-  },
-  (table) => ({
-    roomIdx: index("idx_chat_messages_room_id").on(table.roomId)
-  })
-);
-
-// 6. Gift Codes Table
+// 5. Gift Codes Table
 export const giftCodes = mysqlTable(
   "gift_codes",
   {

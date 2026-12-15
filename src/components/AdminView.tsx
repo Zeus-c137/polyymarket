@@ -86,7 +86,6 @@ import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useCurrency } from "../currency";
 import { UserProfile } from "../types";
-import AdminChatDesk from "./AdminChatDesk";
 import AdminOverview from "./admin/AdminOverview";
 import AdminSidebarNav from "./admin/AdminSidebarNav";
 import AdminMarkets from "./admin/polls/AdminMarkets";
@@ -231,7 +230,7 @@ export default function AdminView() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // Admin tabs
-  type AdminTab = "home" | "markets" | "users" | "transactions" | "announcements" | "chat" | "config" | "profile" | "giftcodes";
+  type AdminTab = "home" | "markets" | "users" | "transactions" | "announcements" | "config" | "profile" | "giftcodes";
   // Derive the tab from the URL so a direct load of #/admin/polls/... opens that
   // page immediately. Previously the tab started at "home" and only hashchange
   // updated it, so the first navigation of a session (and any same-hash click)
@@ -242,7 +241,6 @@ export default function AdminView() {
     if (path.startsWith("/admin/users")) return "users";
     if (path.startsWith("/admin/transactions")) return "transactions";
     if (path.startsWith("/admin/announcements")) return "announcements";
-    if (path.startsWith("/admin/chat")) return "chat";
     if (path.startsWith("/admin/config")) return "config";
     if (path.startsWith("/admin/profile")) return "profile";
     if (path.startsWith("/admin/giftcodes")) return "giftcodes";
@@ -1195,11 +1193,9 @@ export default function AdminView() {
             ? "Global Ledger"
             : activeAdminTab === "announcements"
               ? "Announcements"
-              : activeAdminTab === "chat"
-                ? "Support Chat Desk"
-                : activeAdminTab === "config"
-                  ? "Global Site Configuration"
-                  : "Admin Profile";
+              : activeAdminTab === "config"
+                ? "Global Site Configuration"
+                : "Admin Profile";
   const crumbs =
     activeAdminTab === "markets"
       ? [
@@ -1310,14 +1306,8 @@ export default function AdminView() {
           )}
         </AnimatePresence>
 
-        <div
-          className={`flex-1 ${activeAdminTab === "chat" ? "overflow-hidden flex flex-col p-4" : "overflow-y-auto p-6 md:p-8 lg:p-10 pb-28"}`}
-        >
-          <div
-            className={
-              activeAdminTab === "chat" ? "flex-1 w-full overflow-hidden flex flex-col" : "max-w-6xl mx-auto space-y-6"
-            }
-          >
+        <div className="flex-1 overflow-y-auto p-6 md:p-8 lg:p-10 pb-28">
+          <div className="max-w-6xl mx-auto space-y-6">
             {/* TAB: HOME */}
             {activeAdminTab === "home" && (
               <AdminOverview transactionsList={transactionsList} usersList={usersList} siteConfig={siteConfig} />
@@ -1889,13 +1879,6 @@ export default function AdminView() {
                   <TabsPanel value="announcements">{renderAnnouncementsPanel("announcements")}</TabsPanel>
                   <TabsPanel value="news">{renderAnnouncementsPanel("news")}</TabsPanel>
                 </Tabs>
-              </div>
-            )}
-
-            {/* TAB: SUPPORT CHAT DESK */}
-            {activeAdminTab === "chat" && (
-              <div className="animate-in fade-in duration-300 flex-1 w-full flex flex-col overflow-hidden">
-                <AdminChatDesk usersList={usersList} />
               </div>
             )}
 

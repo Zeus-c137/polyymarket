@@ -20,8 +20,6 @@ import {
   requestCashout,
   createNotification,
   getReferreeStatsList,
-  getChatMessages,
-  sendChatMessage,
   fetchSystemDashboardStats,
   getUserNotifications,
   saveTransaction,
@@ -46,7 +44,6 @@ import {
   adminUpdateAnnouncement,
   adminGetAnnouncements,
   adminDeleteAnnouncement,
-  adminGetChatConversations,
   getSiteConfig,
   updateSiteConfig,
   getConfiguredWithdrawMode,
@@ -2276,54 +2273,6 @@ app.get("/api/profile/referrals/:phone", async (req, res) => {
   }
 });
 
-// ================= MESSAGE ROOM ENDPOINTS =================
-
-// Fetch messages for a specific room
-app.get("/api/chat/room/:roomId", async (req, res) => {
-  try {
-    const list = await getChatMessages(req.params.roomId);
-    res.json(list);
-  } catch (error: any) {
-    logError("Get chats error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Post a chat message
-app.post("/api/chat/send", async (req, res) => {
-  const { roomId, senderName, text, image } = req.body;
-  // The support desk replies with its admin session; everyone else replies as
-  // themselves. The sender identity always comes from a verified session.
-  const sender = (await getAuthenticatedAdminPhone(req)) ? "admin" : await getAuthenticatedUserPhone(req);
-
-  if (!sender) {
-    return res.status(401).json({ error: "Please sign in before posting a message." });
-  }
-  if (!roomId || !senderName || (!text && !image)) {
-    return res.status(400).json({ error: "Incomplete chat parameters." });
-  }
-
-  try {
-    const newMsg = await sendChatMessage({ roomId, sender, senderName, text: text || "", image });
-
-    res.json({ success: true, message: newMsg });
-  } catch (error: any) {
-    logError("Send message error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Fetch active admin support conversations
-app.get("/api/admin/chat/conversations", async (req, res) => {
-  try {
-    const data = await adminGetChatConversations();
-    res.json(data);
-  } catch (error: any) {
-    logError("Get admin conversations error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
 // Provider gate saturation + local pending backlog. Lets an operator see a
 // queue forming before it turns into user-visible failures.
 app.get("/api/admin/queue-stats", async (_req, res) => {
@@ -2720,9 +2669,8 @@ app.post("/api/admin/users/adjust-balance", async (req, res) => {
   if (!phone || amount === undefined || amount === null) {
     return res.status(400).json({ error: "Missing required parameters: phone, amount" });
   }
-  // The account holds one balance. An older admin tab may still send
-  // "rechargeBalance"; it names the same money, so it is accepted and folded.
-  if (target !== undefined && target !== null && target !== "points" && target !== "rechargeBalance") {
+  // The account holds one balance.
+  if (target !== undefined && target !== null && target !== "points") {
     return res.status(400).json({ error: "Invalid balance target: expected 'points'." });
   }
   const delta = Number(amount);
