@@ -217,6 +217,18 @@ textarea {
   color: var(--theme-text);
   border-radius: var(--input-radius);
 }
+
+/* The stake sheet's hero amount: a bare number, no box. Must out-rank the
+   universal preset above (same specificity, later in the sheet). */
+input.input-bare,
+input.input-bare:focus {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0;
+}
 .theme-input::placeholder,
 input::placeholder,
 textarea::placeholder {

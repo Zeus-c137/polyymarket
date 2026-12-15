@@ -2,11 +2,12 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * One side of a poll: the primary label (YES / NO, or the poll's own short
- * label such as a team code) and the poll's short description underneath.
- * Odds live in the dial, so this control stays about what each side means.
- * A configured side color repaints the mark and the selected surface.
+ * One side of a poll as an action card: the side's current metric (multiplier
+ * for staked polls, vote share for free ones), the admin's reason for that side
+ * when set, and a solid white CTA carrying the side colour. The CTA is the only
+ * click target, so the card reads as a surface and the action reads as a button.
  */
+import { ChevronRight } from "lucide-react";
 import type { PollOutcomeKey } from "../../types";
 
 export default function PredictionOption({
@@ -14,8 +15,9 @@ export default function PredictionOption({
   label,
   shortLabel,
   color,
-  iconUrl,
+  metric,
   description,
+  ctaLabel,
   selected = false,
   disabled = false,
   onClick
@@ -27,10 +29,12 @@ export default function PredictionOption({
   shortLabel?: string;
   /** Representative side color (any CSS color). */
   color?: string;
-  /** Optional side mark. */
-  iconUrl?: string;
-  /** Short per-poll explanation; falls back to the odds when unset. */
+  /** The number under the side name: ×2.41 or 62%. */
+  metric: string;
+  /** Short per-poll explanation written by the admin. */
   description?: string;
+  /** Text on the white CTA, e.g. "Stake YES". */
+  ctaLabel?: string;
   selected?: boolean;
   disabled?: boolean;
   onClick?: () => void;
@@ -38,36 +42,33 @@ export default function PredictionOption({
   const isYes = side === "yes";
   const tone = color || (isYes ? "var(--theme-yes)" : "var(--theme-no)");
   const primary = shortLabel || label || (isYes ? "Yes" : "No");
-  const surface = selected
-    ? { borderColor: tone, backgroundColor: `color-mix(in srgb, ${tone} 12%, transparent)` }
-    : undefined;
+  const cta = ctaLabel || `Stake ${primary}`;
+  const surface = {
+    backgroundColor: `color-mix(in srgb, ${tone} ${selected ? 20 : 10}%, transparent)`
+  };
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={selected}
-      aria-label={`${isYes ? "Yes" : "No"}: ${label || primary}`}
-      style={surface}
-      className="flex w-full flex-col items-stretch gap-0.5 rounded-xl border border-[var(--theme-card-border)] bg-[var(--theme-bg)]/40 px-3 py-2 text-left transition active:scale-[0.98] disabled:opacity-60"
-    >
-      <span
-        className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wide"
-        style={{ color: tone }}
-      >
-        {iconUrl ? (
-          <img src={iconUrl} alt="" className="h-3.5 w-3.5 shrink-0 object-contain" />
-        ) : (
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: tone }} />
-        )}
-        {primary}
+    <div style={surface} className="flex w-full flex-col items-stretch gap-1.5 rounded-2xl px-3 py-2.5">
+      <span className="font-grotesk text-[20px] font-black leading-none tabular-nums" style={{ color: tone }}>
+        {metric}
       </span>
       {description ? (
-        <span className="pl-2.5 text-[10px] font-semibold leading-snug text-[var(--theme-text-muted)]">
+        <span className="line-clamp-2 text-[9.5px] font-medium leading-snug text-[var(--theme-text-muted)]">
           {description}
         </span>
       ) : null}
-    </button>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        aria-pressed={selected}
+        aria-label={`${cta}: ${label || primary}`}
+        className="mt-0.5 flex h-9 w-full items-center justify-center gap-1 rounded-xl bg-white text-[11px] font-black uppercase tracking-wider shadow-sm transition active:scale-[0.97] disabled:opacity-50"
+        style={{ color: tone }}
+      >
+        {cta}
+        <ChevronRight className="h-3.5 w-3.5" strokeWidth={3} />
+      </button>
+    </div>
   );
 }
