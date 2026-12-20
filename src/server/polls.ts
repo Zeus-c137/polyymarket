@@ -29,7 +29,7 @@
  */
 
 import crypto from "crypto";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index";
 import { getSiteConfig } from "./db";
 import type {
@@ -590,6 +590,109 @@ export async function listPolls(
   });
 
   return requested === "open" ? snapshots.filter((snapshot) => snapshot.status === "open") : snapshots;
+}
+
+export interface GalleryPollImage {
+  image: string;
+  category: string;
+  question: string;
+  status: string;
+  closesAt: string | null;
+  yesPct: number;
+  noPct: number;
+  yesLabel: string;
+  noLabel: string;
+  yesColor: string;
+  noColor: string;
+  volume: number;
+  volumeUnit: "UGX" | "votes";
+}
+
+/**
+ * Landing-page gallery material: the artwork, category and Yes/No split of
+ * published polls. Nothing here identifies a poll, an outcome or an account,
+ * so it is safe to serve without a session. Drafts are excluded; open and
+ * finished polls both qualify.
+ */
+export async function listGalleryPollImages(limit = 60): Promise<GalleryPollImage[]> {
+  const db = requirePollDb();
+  const rows = await db
+    .select({
+      id: schema.polls.id,
+      image: schema.polls.image,
+      category: schema.polls.category,
+      question: schema.polls.question,
+      status: schema.polls.status,
+      closesAt: schema.polls.closesAt,
+      mode: schema.polls.mode
+    })
+    .from(schema.polls)
+    .where(and(ne(schema.polls.status, "draft"), ne(schema.polls.image, "")))
+    .orderBy(desc(schema.polls.createdAt))
+    .limit(Math.min(Math.max(Number(limit) || 60, 1), 120));
+
+  if (rows.length === 0) return [];
+
+  const outcomes = await db
+    .select({
+      pollId: schema.pollOutcomes.pollId,
+      key: schema.pollOutcomes.key,
+      poolAmount: schema.pollOutcomes.poolAmount,
+      voteCount: schema.pollOutcomes.voteCount,
+      label: schema.pollOutcomes.label,
+      shortLabel: schema.pollOutcomes.shortLabel,
+      color: schema.pollOutcomes.color
+    })
+    .from(schema.pollOutcomes)
+    .where(
+      inArray(
+        schema.pollOutcomes.pollId,
+        rows.map((row) => row.id)
+      )
+    );
+
+  const seen = new Set<string>();
+  const items: GalleryPollImage[] = [];
+  // Date values can arrive as a Date or a driver-formatted string; the client
+  // parses this with Date.parse, so hand it one unambiguous ISO string.
+  const toIso = (value: unknown): string | null => {
+    if (!value) return null;
+    const date = value instanceof Date ? value : new Date(String(value));
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  };
+  for (const row of rows) {
+    const image = String(row.image || "").trim();
+    if (!image || seen.has(image)) continue;
+    seen.add(image);
+
+    const mine = outcomes.filter((outcome) => outcome.pollId === row.id);
+    const staked = String(row.mode || "free") === "staked";
+    const shareOf = (outcome: (typeof mine)[number]) =>
+      Math.max(0, Number(staked ? outcome.poolAmount : outcome.voteCount) || 0);
+    const total = mine.reduce((sum, outcome) => sum + shareOf(outcome), 0);
+    const yesOutcome = mine.find((outcome) => String(outcome.key) === "yes");
+    const noOutcome = mine.find((outcome) => String(outcome.key) === "no");
+    const yesShare = yesOutcome ? shareOf(yesOutcome) : 0;
+    // Same reading as the Markets cards: an empty poll is an honest 50/50.
+    const yesPct = total > 0 ? Math.round((yesShare / total) * 100) : 50;
+
+    items.push({
+      image,
+      category: String(row.category || "General").trim() || "General",
+      question: String(row.question || "").trim(),
+      status: String(row.status || "open"),
+      closesAt: toIso(row.closesAt),
+      yesPct,
+      noPct: 100 - yesPct,
+      yesLabel: String(yesOutcome?.shortLabel || yesOutcome?.label || "Yes"),
+      noLabel: String(noOutcome?.shortLabel || noOutcome?.label || "No"),
+      yesColor: String(yesOutcome?.color || ""),
+      noColor: String(noOutcome?.color || ""),
+      volume: total,
+      volumeUnit: staked ? "UGX" : "votes"
+    });
+  }
+  return items;
 }
 
 function positionPollView(poll: PollRow, outcomes: OutcomeRow[]): PollPositionView["poll"] {

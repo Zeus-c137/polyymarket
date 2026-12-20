@@ -80,6 +80,8 @@ import {
   getPollLedger,
   getPollSnapshot,
   listPolls,
+  listGalleryPollImages,
+  type GalleryPollImage,
   publishPoll,
   reopenPollAsDraft,
   settlePoll,
@@ -2858,6 +2860,41 @@ app.get("/api/manifest.json", async (req, res) => {
         { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" }
       ]
     });
+  }
+});
+
+// Public landing gallery: poll artwork + category only, no session. This is the
+// first screen of the app, so the result is cached in-process (one DB read per
+// minute no matter the traffic) and the browser may keep it briefly too.
+const GALLERY_CACHE_TTL_MS = 60_000;
+let galleryCache: { items: GalleryPollImage[]; expiresAt: number } | null = null;
+let galleryInFlight: Promise<GalleryPollImage[]> | null = null;
+
+async function readGalleryImages(): Promise<GalleryPollImage[]> {
+  if (galleryCache && galleryCache.expiresAt > Date.now()) return galleryCache.items;
+  if (!galleryInFlight) {
+    galleryInFlight = listGalleryPollImages()
+      .then((items) => {
+        galleryCache = { items, expiresAt: Date.now() + GALLERY_CACHE_TTL_MS };
+        return items;
+      })
+      .finally(() => {
+        galleryInFlight = null;
+      });
+  }
+  return galleryInFlight;
+}
+
+app.get("/api/public/gallery", async (_req, res) => {
+  try {
+    const items = await readGalleryImages();
+    res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    res.json({ items });
+  } catch (error: any) {
+    logError("[Gallery] poll images could not be loaded:", error);
+    // The landing page must never break because the gallery is unavailable.
+    res.setHeader("Cache-Control", "public, max-age=15");
+    res.json({ items: galleryCache?.items || [] });
   }
 });
 

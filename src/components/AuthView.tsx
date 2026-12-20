@@ -7,11 +7,9 @@ import React, { useState, useEffect, useRef } from "react";
 import { UserProfile } from "../types";
 import { useCurrency } from "../currency";
 import {
-  Phone,
   Lock,
   Eye,
   EyeOff,
-  User,
   Hash,
   ChevronLeft,
   ChevronDown,
@@ -21,28 +19,15 @@ import {
   Mail,
   Send,
   CheckCircle2,
-  X,
-  Info,
-  Bot,
-  Activity,
-  BarChart3,
-  Gauge,
   ShieldCheck,
-  AlertTriangle,
-  Layers,
-  Wallet,
-  LineChart,
-  Landmark,
-  Trophy,
-  Vote,
-  Globe2
+  AlertTriangle
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { BrandLogo } from "./BrandLogo";
+import FlyThroughGallery, { type FlyThroughGalleryItem } from "./landing/FlyThroughGallery";
 import { AvatarDialog, DiceBearAvatar } from "./AvatarPicker";
 import { DEFAULT_AVATAR_STYLE, avatarStyleOf, diceBearAvatarUrl } from "../utils/avatar";
-import { fixGitHubImageUrl } from "../utils/imageUtils";
 import TelegramLoginButton from "./TelegramLoginButton";
 import { useTelegramLogin } from "../hooks/useTelegramLogin";
 import { useReducedMotion } from "../hooks/useReducedMotion";
@@ -69,112 +54,6 @@ const PHONE_COUNTRIES = [
 ] as const;
 
 type PhoneCountry = (typeof PHONE_COUNTRIES)[number];
-
-/* ------------------------------------------------------------------ *
- * Landing content
- * ------------------------------------------------------------------ */
-
-const MARKETS = [
-  {
-    title: "Politics",
-    copy: "Elections, policy and public decisions, priced by the crowd.",
-    icon: Landmark
-  },
-  {
-    title: "Sports",
-    copy: "Match outcomes and season questions, one Yes/No at a time.",
-    icon: Trophy
-  },
-  {
-    title: "Economy",
-    copy: "Rates, inflation and market calls that move real numbers.",
-    icon: LineChart
-  },
-  {
-    title: "Culture",
-    copy: "Awards, releases and the stories everyone is arguing about.",
-    icon: Globe2
-  }
-];
-
-const STEPS = [
-  {
-    title: "Create your account",
-    copy: "Sign up with your email and password. No paperwork, no waiting room.",
-    icon: User
-  },
-  {
-    title: "Fund your balance",
-    copy: "Deposit once. The same balance stakes polls and funds withdrawals.",
-    icon: Wallet
-  },
-  {
-    title: "Pick a side",
-    copy: "Vote for free, or stake on Yes or No and watch the pool move.",
-    icon: Vote
-  }
-];
-
-const VISIBILITY = [
-  {
-    title: "Live odds",
-    copy: "The percentage is the pool ratio, updated as people stake. Nothing is hidden behind a quote.",
-    icon: Gauge
-  },
-  {
-    title: "Payout preview",
-    copy: "See the multiplier and what your stake would return if the poll closed right now.",
-    icon: Activity
-  },
-  {
-    title: "Your positions",
-    copy: "Open, won, lost or refunded. Every stake is a row you can follow to settlement.",
-    icon: Layers
-  },
-  {
-    title: "Transparent terms",
-    copy: "Rules, resolution source, rake and the settlement receipt are published with the poll.",
-    icon: ShieldCheck
-  }
-];
-
-const NAV_ITEMS = [
-  { label: "Markets", id: "markets" },
-  { label: "How it works", id: "cycles" },
-  { label: "Trust", id: "visibility" },
-  { label: "FAQ", id: "faq" }
-];
-
-const FAQS = [
-  {
-    q: "How are the odds set?",
-    a: "By the pools themselves. The share of money (or votes) on each side is the implied probability, so 62% on Yes means 62% of the pool backed Yes."
-  },
-  {
-    q: "Can I lose money?",
-    a: "On a staked poll, yes. If your side does not win, your stake is gone. Free polls cost nothing and simply count your vote."
-  },
-  {
-    q: "How is the winner decided?",
-    a: "After the poll closes, an outcome is resolved. An admin can settle directly, or a resolution is proposed, confirmed, held through a challenge window and finalized. The poll page shows the receipt."
-  },
-  {
-    q: "What happens if a poll is voided?",
-    a: "Every open stake is refunded exactly once to the balance, the pools are zeroed, and the poll is marked void with a reason."
-  },
-  {
-    q: "What is a multiplier?",
-    a: "What a stake would return if the poll closed now: (1 - rake) x total pool / your side's pool. It moves as others stake, so it is an estimate, not a promise."
-  },
-  {
-    q: "Is there a minimum deposit?",
-    a: "Yes. The exact figure is shown on the deposit screen and in the footer of the amount field."
-  },
-  {
-    q: "How do withdrawals work?",
-    a: "Request a payout from your balance to Mobile Money or USDT. The minimum, maximum and fee are shown before you confirm."
-  }
-];
 
 /* ------------------------------------------------------------------ *
  * Primitives
@@ -323,125 +202,6 @@ function GhostButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButt
   );
 }
 
-/** Section eyebrow + heading + optional lede. Shared by every landing band. */
-function SectionHead({ eyebrow, title, lede }: { eyebrow: string; title: string; lede?: string }) {
-  return (
-    <div className="max-w-2xl">
-      <p className="text-[11px] font-sans font-black uppercase tracking-[0.16em] text-[var(--theme-primary)]">
-        {eyebrow}
-      </p>
-      <h2 className="mt-3 font-display font-black text-[30px] leading-[1.1] tracking-tight sm:text-[38px]">{title}</h2>
-      {lede ? (
-        <p className="mt-4 text-[15px] font-sans leading-relaxed text-[var(--theme-text-muted)] sm:text-base">{lede}</p>
-      ) : null}
-    </div>
-  );
-}
-
-/** Scroll-reveal wrapper: opacity + 12px rise, once, skipped for reduced motion. */
-function Reveal({
-  children,
-  delay = 0,
-  reduce,
-  className
-}: {
-  children: React.ReactNode;
-  delay?: number;
-  reduce: boolean;
-  className?: string;
-}) {
-  return (
-    <motion.div
-      initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.25 }}
-      transition={{ duration: 0.28, ease: [0.23, 1, 0.32, 1], delay }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-/* ------------------------------------------------------------------ *
- * P&L bar chart
- * ------------------------------------------------------------------ */
-
-/**
- * Profit curve for a cycle. Bars scale on Y from a 0.02 baseline (never
- * scale(0)) with a 40ms stagger, fire once on scroll-in, and keep the final
- * frame as a static chart for reduced-motion users. Chrome-free on purpose:
- * no card, no legend, just the curve, the total, and the last day.
- */
-function PnlBarChart({ reduce, days }: { reduce: boolean; days: number }) {
-  // Deterministic curve — same shape every render, upward drift with noise.
-  const bars = React.useMemo(() => {
-    const count = 14;
-    return Array.from({ length: count }, (_, i) => {
-      const t = i / (count - 1);
-      const trend = 0.34 + t * 0.66;
-      const wobble = 1 + Math.sin(i * 1.9) * 0.11 + Math.cos(i * 0.7) * 0.06;
-      const value = Math.max(0.08, Math.min(1, trend * wobble));
-      return { i, value };
-    });
-  }, []);
-
-  return (
-    <div className="h-full">
-      <div className="flex items-baseline justify-between gap-4">
-        <span className="font-display font-black text-2xl tracking-tight sm:text-[28px]">+23%</span>
-        <span className="text-[10px] font-sans font-bold uppercase tracking-[0.12em] text-[var(--theme-text-muted)]">
-          Day {days}
-        </span>
-      </div>
-
-      {/* Plot */}
-      <div className="mt-4">
-        <div
-          className="pnl-plot relative flex items-end gap-[3px] sm:gap-1.5 h-32 sm:h-40"
-          role="group"
-          aria-label={`Illustrative profit curve rising to 23 percent over ${days} days`}
-        >
-          {/* baseline */}
-          <div className="absolute inset-x-0 bottom-0 h-px bg-[var(--theme-card-border)]" />
-
-          {bars.map((b, idx) => {
-            const dayNumber = Math.round(((idx + 1) / bars.length) * days);
-            return (
-              <div key={b.i} className="relative flex-1 h-full flex items-end">
-                <motion.div
-                  className="pnl-bar w-full rounded-t-[4px] bg-[var(--theme-primary)]/35"
-                  style={{ height: `${Math.max(3, b.value * 100)}%`, transformOrigin: "bottom" }}
-                  initial={reduce ? { opacity: 0 } : { opacity: 0, scaleY: 0.02 }}
-                  whileInView={{ opacity: 1, scaleY: 1 }}
-                  viewport={{ once: true, amount: 0.4 }}
-                  transition={
-                    reduce
-                      ? { duration: 0.3, delay: idx * 0.02 }
-                      : {
-                          duration: 0.5,
-                          delay: idx * 0.04,
-                          ease: [0.23, 1, 0.32, 1] as const
-                        }
-                  }
-                  tabIndex={0}
-                  role="img"
-                  aria-label={`Day ${dayNumber}`}
-                >
-                  {/* Value tag: only the hovered/focused bar shows it. */}
-                  <span className="pnl-bar-tag pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 rounded-md bg-[var(--theme-text)] px-1.5 py-0.5 text-[10px] font-sans font-bold text-[var(--theme-bg)]">
-                    +{(b.value * 23).toFixed(1)}%
-                  </span>
-                </motion.div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------------ *
  * Main
  * ------------------------------------------------------------------ */
@@ -450,7 +210,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   const reduce = useReducedMotion();
 
   const [screen, setScreen] = useState<AuthScreen>("welcome");
-  const [faqOpen, setFaqOpen] = useState<number | null>(0);
 
   const [phone, setPhone] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountry>(PHONE_COUNTRIES[0]);
@@ -518,7 +277,20 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   };
 
   const [localSiteConfig, setLocalSiteConfig] = useState<any>(null);
-  const [activeSection, setActiveSection] = useState<string>("markets");
+  // Poll artwork for the hero fly-through. The endpoint is public and cached;
+  // the hero falls back to the configured auth image while it is empty.
+  const [galleryItems, setGalleryItems] = useState<FlyThroughGalleryItem[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/public/gallery", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((data) => {
+        if (Array.isArray(data?.items)) setGalleryItems(data.items);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     fetch("/api/config/site")
@@ -537,47 +309,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   const { formatCurrency } = useCurrency(null, Number(activeConfig?.usdtRate) || null, {
     countryCode: phoneCountry.code
   });
-
-  // Scroll spy for the desktop nav. Picks the section whose top edge has most
-  // recently crossed the sticky-header line, so the active pill follows the
-  // reading position instead of flickering between neighbours.
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof IntersectionObserver === "undefined") return;
-    const sections = NAV_ITEMS.map((n) => document.getElementById(n.id)).filter((el): el is HTMLElement => !!el);
-    if (!sections.length) return;
-
-    // Above the first band (hero) nothing is active yet.
-    const clearAtTop = () => {
-      if (window.scrollY < 160) setActiveSection("");
-    };
-    clearAtTop();
-    window.addEventListener("scroll", clearAtTop, { passive: true });
-
-    const visible = new Map<string, number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          visible.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
-        }
-        let best = "";
-        let bestRatio = 0;
-        visible.forEach((ratio, id) => {
-          if (ratio > bestRatio) {
-            bestRatio = ratio;
-            best = id;
-          }
-        });
-        if (best) setActiveSection(best);
-      },
-      { rootMargin: "-30% 0px -55% 0px", threshold: [0, 0.15, 0.4, 0.75] }
-    );
-
-    sections.forEach((el) => observer.observe(el));
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("scroll", clearAtTop);
-    };
-  }, []);
 
   // Invite-link landing: ?ref=CODE (search or hash) jumps straight to
   // register with the code applied, then cleans the URL.
@@ -950,22 +681,6 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
   const brandName = activeConfig?.brandName || "Loading";
   const inviteBonus = Number(activeConfig?.inviteBonus ?? 0);
   const regBonus = Number(activeConfig?.registrationBonus ?? activeConfig?.welcomeBonus ?? 0);
-
-  // Admin-configured art. authBgImage anchors the hero, authSlideImages[0..3]
-  // back the market cards, the next free slide closes the page. Blank slots
-  // simply render no image — never a hard-coded fallback.
-  const rawBg = String((activeConfig as any)?.authBgImage || "").trim();
-  const heroImage = fixGitHubImageUrl(rawBg);
-  const rawSlides: string[] = Array.isArray((activeConfig as any)?.authSlideImages)
-    ? (activeConfig as any).authSlideImages
-    : [];
-  const slideImage = (i: number) => fixGitHubImageUrl(String(rawSlides[i] || "").trim());
-  const closingImage = slideImage(MARKETS.length) || slideImage(0);
-
-  // No catalog exists any more: the deposit minimum is the only real number
-  // the landing page can quote, so the cycle copy uses it and a 30-day ceiling.
-  const fromAmount = Number(activeConfig?.minimumDeposit) || 30000;
-  const maxDuration = 30;
 
   /* ---------------- auth screens (login / register / support) ---------------- */
 
@@ -1634,430 +1349,44 @@ export default function AuthView({ onAuthSuccess, siteConfig }: AuthViewProps) {
 
   /* ---------------- landing ---------------- */
 
-  const heroStagger = reduce
-    ? {}
-    : {
-        animate: "show",
-        initial: "hidden",
-        variants: {
-          hidden: {},
-          show: { transition: { staggerChildren: 0.06 } }
-        }
-      };
-
-  const rise = (delay: number) =>
-    reduce
-      ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.3, delay } }
-      : {
-          initial: { opacity: 0, y: 14 },
-          animate: { opacity: 1, y: 0 },
-          transition: { duration: 0.45, ease: [0.23, 1, 0.32, 1] as const, delay }
-        };
-
   return (
-    <div className="min-h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] font-[var(--theme-font-family)] transition-colors">
-      {/* ---------------- sticky nav ---------------- */}
-      <header className="sticky top-0 z-50 border-b border-[var(--theme-card-border)]/60 bg-[var(--theme-bg)]/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
-        <div className="relative max-w-7xl mx-auto px-5 sm:px-8 h-16 md:h-[72px] flex items-center gap-3">
-          <BrandLogo siteConfig={activeConfig} className="w-9 h-9 flex items-center justify-center shrink-0" />
-          <span className="min-w-0 max-w-[46vw] font-semibold text-[14px] leading-[1.1] tracking-tight sm:max-w-none sm:text-sm md:text-base">
+    <div className="fixed inset-0 overflow-hidden bg-[var(--theme-bg)] text-[var(--theme-text)] font-[var(--theme-font-family)] transition-colors">
+      <FlyThroughGallery
+        items={galleryItems}
+        className="absolute inset-0"
+        kicker={null}
+        showMeter={false}
+        captureWheel
+        ariaLabel={`${brandName} - poll artwork drifting past the camera`}
+      />
+
+      {/* Just the way in: the gallery is the page. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 px-5 pt-[calc(env(safe-area-inset-top)+14px)] sm:px-8">
+        <div className="flex items-center gap-2.5">
+          <BrandLogo siteConfig={activeConfig} className="h-9 w-9 shrink-0" />
+          <span className="hidden min-[400px]:inline font-display text-[15px] font-semibold tracking-tight text-[var(--theme-text)]">
             {brandName}
           </span>
-
-          <div className="flex-1 hidden md:block" />
-
-          <nav className="hidden md:flex items-center justify-center gap-1 absolute left-1/2 -translate-x-1/2">
-            {NAV_ITEMS.map((item) => {
-              const active = activeSection === item.id;
-              return (
-                <a
-                  key={item.id}
-                  href={`#${item.id}`}
-                  aria-current={active ? "true" : undefined}
-                  className={`relative px-3.5 py-2 rounded-full text-[13px] font-sans font-semibold transition-colors duration-200 ${
-                    active
-                      ? "text-[var(--theme-text)]"
-                      : "text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]"
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="nav-active-pill"
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-full bg-[var(--theme-primary)]/12"
-                      transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 32 }}
-                    />
-                  )}
-                  <span className="relative z-10">{item.label}</span>
-                </a>
-              );
-            })}
-          </nav>
-
-          <div className="flex-1" />
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => goTo("login")}
-              disabled={isLoading}
-              className="pressable px-4 py-2.5 rounded-full border border-[var(--theme-card-border)] text-[12px] font-sans font-semibold uppercase tracking-wider text-[var(--theme-text)] hover:border-[var(--theme-primary)]/50 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              Login
-            </button>
-            <button
-              type="button"
-              onClick={() => goTo("register")}
-              disabled={isLoading}
-              className="pressable px-4 py-2.5 rounded-full bg-[var(--theme-primary)] text-[var(--theme-on-primary)] text-[12px] font-sans font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-60"
-            >
-              Signup
-            </button>
-          </div>
         </div>
-      </header>
-
-      <main>
-        {/* ---------------- hero ---------------- */}
-        <section className="relative flex flex-col overflow-hidden md:min-h-[calc(100dvh-4.5rem)]">
-          <motion.div
-            {...heroStagger}
-            className="relative flex-1 grid lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] gap-y-5 sm:gap-y-8 lg:gap-x-14 lg:gap-y-0 items-center w-full max-w-7xl mx-auto px-5 sm:px-8 pt-4 pb-8 sm:py-16"
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => goTo("login")}
+            disabled={isLoading}
+            className="pressable pointer-events-auto rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-5 py-2.5 font-sans text-[12px] font-semibold uppercase tracking-wider text-[var(--theme-text)] backdrop-blur-md disabled:opacity-60"
           >
-            <div className="min-w-0 order-2 lg:order-1">
-              <motion.div {...rise(0.06)} className="max-w-3xl">
-                <h1 className="font-display font-black text-[30px] leading-[1.06] tracking-tight text-balance sm:text-[50px] sm:leading-[1.02] lg:text-[54px] xl:text-[62px]">
-                  Pick a side.
-                  <br />
-                  <span className="text-[var(--theme-primary)]">Watch the crowd.</span>
-                </h1>
-
-                <p className="mt-3.5 max-w-xl text-[15px] font-sans leading-relaxed text-pretty text-[var(--theme-text-muted)] sm:mt-6 sm:text-lg">
-                  A Yes/No market on the stories that matter. Vote for free, or stake on the outcome and let the pool
-                  price it live.
-                </p>
-              </motion.div>
-            </div>
-
-            {/* Hero art: the admin-configured auth background, shown bare. No
-                card, no border, no background - the asset is the visual. The
-                catalog's own product image is deliberately not used here; that
-                one belongs to the product cards further down. */}
-            <motion.div
-              {...(reduce
-                ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.3, delay: 0.2 } }
-                : {
-                    initial: { opacity: 0, y: 18 },
-                    animate: { opacity: 1, y: 0 },
-                    transition: { duration: 0.55, ease: [0.23, 1, 0.32, 1] as const, delay: 0.2 }
-                  })}
-              className="relative min-w-0 order-1 lg:order-2 -mx-5 sm:mx-0 sm:self-auto"
-            >
-              {heroImage ? (
-                <img
-                  src={heroImage}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="hero-art block w-full h-auto max-h-[300px] sm:max-h-[440px] lg:max-h-[480px] object-cover mx-auto drop-shadow-[0_18px_40px_rgba(0,0,0,0.18)]"
-                />
-              ) : null}
-            </motion.div>
-          </motion.div>
-        </section>
-
-        {/* ---------------- markets + getting started ---------------- */}
-        <section id="markets" className="scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
-          <Reveal reduce={reduce}>
-            <SectionHead
-              eyebrow="Categories"
-              title="Every question has two sides."
-              lede="Politics, sports, economy, culture. Each poll is one question with Yes and No, priced by the people who take it seriously."
-            />
-          </Reveal>
-
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {MARKETS.map((m, i) => {
-              const img = slideImage(i);
-              const Icon = m.icon;
-              return (
-                <Reveal key={m.title} delay={i * 0.05} reduce={reduce}>
-                  <article className="lift-card group relative h-full overflow-hidden rounded-3xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-6">
-                    {img ? (
-                      <div className="absolute inset-0 pointer-events-none">
-                        <img
-                          src={img}
-                          alt=""
-                          aria-hidden="true"
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover opacity-[0.14] transition-opacity duration-200 group-hover:opacity-[0.2]"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-[var(--theme-bg)] via-[var(--theme-bg)]/70 to-transparent" />
-                      </div>
-                    ) : null}
-
-                    <div className="relative">
-                      <span className="inline-flex w-11 h-11 items-center justify-center rounded-2xl bg-[var(--theme-primary)]/12 text-[var(--theme-primary)] transition-transform duration-200 group-hover:scale-105">
-                        <Icon className="w-5 h-5" />
-                      </span>
-                      <h3 className="mt-5 font-display font-black text-lg tracking-tight">{m.title}</h3>
-                      <p className="mt-2 text-[14px] font-sans leading-relaxed text-[var(--theme-text-muted)]">
-                        {m.copy}
-                      </p>
-                    </div>
-                  </article>
-                </Reveal>
-              );
-            })}
-          </div>
-
-          {/* Getting started — folded into the same section */}
-          <div className="mt-16 sm:mt-20">
-            <Reveal reduce={reduce}>
-              <SectionHead
-                eyebrow="Getting started"
-                title="Get started in three simple steps."
-                lede="No paperwork and no waiting room. Account, balance, side."
-              />
-            </Reveal>
-
-            <div className="mt-12 grid gap-4 sm:grid-cols-3">
-              {STEPS.map((s, i) => {
-                const Icon = s.icon;
-                return (
-                  <Reveal key={s.title} delay={i * 0.06} reduce={reduce}>
-                    <article className="lift-card h-full rounded-3xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-6">
-                      <div className="flex items-center gap-3">
-                        <span className="inline-flex w-10 h-10 items-center justify-center rounded-2xl bg-[var(--theme-primary)]/12 text-[var(--theme-primary)]">
-                          <Icon className="w-5 h-5" />
-                        </span>
-                        <span className="font-display font-black text-[13px] tracking-[0.14em] text-[var(--theme-text-muted)]">
-                          0{i + 1}
-                        </span>
-                      </div>
-                      <h3 className="mt-5 font-display font-black text-lg tracking-tight">{s.title}</h3>
-                      <p className="mt-2 text-[14px] font-sans leading-relaxed text-[var(--theme-text-muted)]">
-                        {s.copy}
-                      </p>
-                    </article>
-                  </Reveal>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* ---------------- cycles ---------------- */}
-        <section id="cycles" className="scroll-mt-24 max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
-          <div className="grid gap-12 lg:grid-cols-2 lg:gap-16 lg:items-center">
-            <Reveal reduce={reduce}>
-              <div>
-                <SectionHead
-                  eyebrow="How it works"
-                  title="The pool sets the price"
-                  lede="Your stake joins one side of the pool. The dial shows each side's share, and the multiplier is what the pool would pay if it closed now. No admin sets the odds."
-                />
-
-                <div className="mt-8 flex flex-wrap gap-2.5">
-                  <span className="rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-4 py-2 text-[12px] font-sans font-bold text-[var(--theme-text)]">
-                    Min deposit {formatCurrency(fromAmount)}
-                  </span>
-                  <span className="rounded-full border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-4 py-2 text-[12px] font-sans font-bold text-[var(--theme-text)]">
-                    Yes / No outcomes
-                  </span>
-                </div>
-              </div>
-            </Reveal>
-
-            <Reveal delay={0.1} reduce={reduce}>
-              <PnlBarChart reduce={reduce} days={maxDuration} />
-            </Reveal>
-          </div>
-        </section>
-
-        {/* ---------------- visibility ---------------- */}
-        <section id="visibility" className="max-w-7xl mx-auto px-5 sm:px-8 py-20 sm:py-28">
-          <Reveal reduce={reduce}>
-            <SectionHead
-              eyebrow="Built around trust"
-              title="Nothing about a poll is a surprise."
-              lede="Before you stake, after you stake, and right up to settlement — the same numbers stay on screen."
-            />
-          </Reveal>
-
-          <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {VISIBILITY.map((f, i) => {
-              const Icon = f.icon;
-              return (
-                <Reveal key={f.title} delay={i * 0.05} reduce={reduce}>
-                  <article className="lift-card h-full rounded-3xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] p-6">
-                    <span className="inline-flex w-11 h-11 items-center justify-center rounded-2xl bg-[var(--theme-primary)]/12 text-[var(--theme-primary)]">
-                      <Icon className="w-5 h-5" />
-                    </span>
-                    <h3 className="mt-5 font-display font-black text-base tracking-tight">{f.title}</h3>
-                    <p className="mt-2 text-[14px] font-sans leading-relaxed text-[var(--theme-text-muted)]">
-                      {f.copy}
-                    </p>
-                  </article>
-                </Reveal>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* ---------------- closing CTA ---------------- */}
-        <section className="max-w-7xl mx-auto px-5 sm:px-8 pb-20 sm:pb-28">
-          <Reveal reduce={reduce}>
-            <div className="relative overflow-hidden rounded-[28px] border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] px-6 py-16 sm:px-12 sm:py-20">
-              {closingImage ? (
-                <div className="absolute inset-0 pointer-events-none">
-                  <img
-                    src={closingImage}
-                    alt=""
-                    aria-hidden="true"
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover opacity-[0.18]"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-r from-[var(--theme-bg)] via-[var(--theme-bg)]/85 to-[var(--theme-bg)]/55" />
-                </div>
-              ) : null}
-
-              <div className="relative max-w-xl">
-                <h2 className="font-display font-black text-[30px] leading-[1.06] tracking-tight sm:text-[44px]">
-                  Your first call is one tap away.
-                </h2>
-                <p className="mt-4 text-[15px] font-sans leading-relaxed text-[var(--theme-text-muted)] sm:text-base">
-                  Create an account, fund the balance, and pick a side. Free polls need nothing but an opinion.
-                </p>
-
-                <div className="mt-8 flex flex-col sm:flex-row gap-3">
-                  <button
-                    type="button"
-                    onClick={() => goTo("register")}
-                    disabled={isLoading}
-                    className="pressable group/cta inline-flex items-center justify-center gap-2 px-7 py-4 rounded-2xl bg-[var(--theme-primary)] text-[var(--theme-on-primary)] font-sans font-bold text-[15px] shadow-[0_4px_0_0_var(--theme-primary-shadow)] cursor-pointer disabled:opacity-60"
-                  >
-                    Create an account
-                    <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover/cta:translate-x-0.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goTo("login")}
-                    disabled={isLoading}
-                    className="pressable inline-flex items-center justify-center gap-2 px-7 py-4 rounded-2xl border border-[var(--theme-card-border)] bg-[var(--theme-card-bg)] font-sans font-semibold text-[15px] text-[var(--theme-text)] cursor-pointer disabled:opacity-60"
-                  >
-                    Login
-                  </button>
-                </div>
-              </div>
-            </div>
-          </Reveal>
-        </section>
-
-        {/* ---------------- FAQ ---------------- */}
-        <section id="faq" className="scroll-mt-24 max-w-3xl mx-auto px-5 sm:px-8 py-20 sm:py-24">
-          <Reveal reduce={reduce}>
-            <SectionHead eyebrow="FAQ" title="Frequently asked questions." />
-          </Reveal>
-
-          <div className="mt-10">
-            {FAQS.map((f, i) => {
-              const open = faqOpen === i;
-              return (
-                <div key={f.q}>
-                  <button
-                    type="button"
-                    onClick={() => setFaqOpen(open ? null : i)}
-                    aria-expanded={open}
-                    className="w-full flex items-center justify-between gap-4 py-4 text-left cursor-pointer group"
-                  >
-                    <span className="text-[15px] font-display font-black tracking-tight transition-colors group-hover:text-[var(--theme-primary)]">
-                      {f.q}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 shrink-0 text-[var(--theme-primary)] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-                    />
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {open && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: "auto", opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ type: "spring", damping: 30, stiffness: 320 }}
-                        className="overflow-hidden"
-                      >
-                        <p className="pb-5 pr-8 text-[14px] font-sans leading-relaxed text-[var(--theme-text-muted)]">
-                          {f.a}
-                        </p>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </main>
-
-      {/* ---------------- footer ---------------- */}
-      <footer className="border-t border-[var(--theme-card-border)]">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
-          <div className="flex flex-col gap-8 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
-              <BrandLogo siteConfig={activeConfig} className="w-8 h-8 flex items-center justify-center shrink-0" />
-              <span className="font-display font-semibold text-sm tracking-tight">{brandName}</span>
-            </div>
-
-            <nav className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <button
-                type="button"
-                onClick={() => goTo("support")}
-                className="text-[13px] font-sans font-semibold text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] transition-colors cursor-pointer"
-              >
-                Support
-              </button>
-              <button
-                type="button"
-                onClick={() => goTo("login")}
-                className="text-[13px] font-sans font-semibold text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] transition-colors cursor-pointer"
-              >
-                Login
-              </button>
-              <div className="flex items-center gap-3">
-                {activeConfig?.telegramLink ? (
-                  <a
-                    href={activeConfig.telegramLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Telegram"
-                    className="text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] transition-colors"
-                  >
-                    <Send className="w-4 h-4" />
-                  </a>
-                ) : null}
-                {activeConfig?.whatsappLink ? (
-                  <a
-                    href={activeConfig.whatsappLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="WhatsApp"
-                    className="text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] transition-colors"
-                  >
-                    <Phone className="w-4 h-4" />
-                  </a>
-                ) : null}
-              </div>
-            </nav>
-          </div>
-
-          <p className="mt-8 text-[12px] font-sans text-[var(--theme-text-muted)]">
-            © {new Date().getFullYear()} {brandName}. All rights reserved.
-          </p>
+            Login
+          </button>
+          <button
+            type="button"
+            onClick={() => goTo("register")}
+            disabled={isLoading}
+            className="pressable pointer-events-auto rounded-full bg-[var(--theme-primary)] px-5 py-2.5 font-sans text-[12px] font-semibold uppercase tracking-wider text-[var(--theme-on-primary)] disabled:opacity-60"
+          >
+            Signup
+          </button>
         </div>
-      </footer>
+      </div>
     </div>
   );
 }
