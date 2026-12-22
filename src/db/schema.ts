@@ -32,6 +32,9 @@ export const users = mysqlTable(
     // ever sent to a verified address, otherwise the reset form becomes a way
     // to mail arbitrary strangers.
     emailVerifiedAt: varchar("email_verified_at", { length: 64 }),
+    // Profile picture. A DiceBear URL picked at signup or in account
+    // settings; the client falls back to initials when it is empty.
+    avatarUrl: varchar("avatar_url", { length: 512 }).default(""),
     username: varchar("username", { length: 64 }).notNull(),
     // ISO country the account signed up from. The phone is stored as local
     // digits, so a Rwandan and a Ugandan number are indistinguishable by shape;
@@ -41,15 +44,18 @@ export const users = mysqlTable(
     inviteCode: varchar("invite_code", { length: 64 }).notNull().unique(),
     referredByCode: varchar("referred_by_code", { length: 64 }).default(""),
     operator: varchar("operator", { length: 16 }).default("MTN"),
-    points: double("points").default(0).notNull(), // Withdrawable balance (UGX)
-    rechargeBalance: double("recharge_balance").default(0).notNull(), // Account deposit balance (UGX)
+    points: double("points").default(0).notNull(), // The account balance (UGX): one purse for everything
     withdrawnCash: double("withdrawn_cash").default(0).notNull(),
     totalDeposits: double("total_deposits").default(0).notNull(),
     aiIncome: double("ai_income").default(0).notNull(),
+    // Poll market balances. stakedTotal is money locked in open poll
+    // positions right now; winningsTotal and taxWithheldTotal are lifetime
+    // counters used by the payout and tax surfaces.
+    stakedTotal: double("staked_total").default(0).notNull(),
+    winningsTotal: double("winnings_total").default(0).notNull(),
+    taxWithheldTotal: double("tax_withheld_total").default(0).notNull(),
     invitesCount: int("invites_count").default(0).notNull(),
     referralRewardsEarned: double("referral_rewards_earned").default(0).notNull(),
-    claimedVipTasks: json("claimed_vip_tasks").$type<string[]>().default([]),
-    claimedTierRewards: json("claimed_tier_rewards").$type<string[]>().default([]),
     locked: boolean("locked").default(false).notNull(),
     usdtAddress: varchar("usdt_address", { length: 255 }).default(""),
     lastCheckinDate: varchar("last_checkin_date", { length: 32 }).default(""),
@@ -69,75 +75,7 @@ export const users = mysqlTable(
   })
 );
 
-// 2. Subscribed Rented Products / Active Nodes
-export const subscribedNodes = mysqlTable(
-  "subscribed_nodes",
-  {
-    id: varchar("id", { length: 64 }).primaryKey(),
-    userId: varchar("user_id", { length: 32 }).notNull(),
-    itemId: varchar("item_id", { length: 64 }).notNull(),
-    itemName: varchar("item_name", { length: 128 }).notNull(),
-    image: varchar("image", { length: 255 }).notNull(),
-    amount: double("amount").notNull(),
-    duration: int("duration").notNull(),
-    dailyYield: double("daily_yield").notNull(),
-    startDate: varchar("start_date", { length: 64 }).notNull(),
-    endDate: varchar("end_date", { length: 64 }).notNull(),
-    lastClaimedDate: varchar("last_claimed_date", { length: 32 }).notNull(),
-    totalEarned: double("total_earned").default(0).notNull(),
-    status: varchar("status", { length: 16 }).default("active").notNull() // "active" | "completed" | "expired"
-  },
-  (table) => ({
-    userIdIdx: index("idx_subscribed_nodes_user_id").on(table.userId),
-    statusIdx: index("idx_subscribed_nodes_status").on(table.status)
-  })
-);
-
-// 2b. Collectibles — virtual (off-chain) collectibles minted when a run's
-// cycle finishes. One row per finished subscription (subscription_id UNIQUE).
-// claimed_at NULL = cycle done, awaiting the "Claim collectible" tap.
-export const collectibles = mysqlTable(
-  "collectibles",
-  {
-    id: varchar("id", { length: 64 }).primaryKey(),
-    userId: varchar("user_id", { length: 32 }).notNull(),
-    subscriptionId: varchar("subscription_id", { length: 64 }).notNull().unique(),
-    itemId: varchar("item_id", { length: 64 }).notNull(),
-    itemName: varchar("item_name", { length: 128 }).notNull(),
-    image: varchar("image", { length: 512 }).notNull().default(""),
-    amount: double("amount").notNull().default(0),
-    duration: int("duration").notNull().default(0),
-    totalEarned: double("total_earned").notNull().default(0),
-    completedAt: varchar("completed_at", { length: 64 }).notNull(),
-    serial: int("serial").notNull().default(0),
-    rarity: varchar("rarity", { length: 16 }).notNull().default("common"),
-    claimedAt: varchar("claimed_at", { length: 64 }),
-  },
-  (table) => ({
-    userIdIdx: index("idx_collectibles_user_id").on(table.userId),
-    itemIdIdx: index("idx_collectibles_item_id").on(table.itemId),
-  })
-);
-
-// 3. Catalog Products Table
-export const catalogProducts = mysqlTable(
-  "catalog_products",
-  {
-    id: varchar("id", { length: 64 }).primaryKey(),
-    name: varchar("name", { length: 128 }).notNull(),
-    image: varchar("image", { length: 255 }).notNull(),
-    imageUrl: varchar("image_url", { length: 512 }).default(""),
-    amount: double("amount").notNull(),
-    duration: int("duration").notNull(),
-    dailyYield: double("daily_yield").notNull(),
-    category: varchar("category", { length: 32 }).default("DS").notNull(),
-    inviteBonusPercent: double("invite_bonus_percent").default(0).notNull(),
-    outOfStock: boolean("out_of_stock").default(false).notNull(),
-    disabled: boolean("disabled").default(false).notNull()
-  }
-);
-
-// 4. Notifications Table
+// 2. Notifications Table
 export const notifications = mysqlTable(
   "notifications",
   {
@@ -155,24 +93,7 @@ export const notifications = mysqlTable(
   })
 );
 
-// 5. Chat Messages Table
-export const chatMessages = mysqlTable(
-  "chat_messages",
-  {
-    id: varchar("id", { length: 64 }).primaryKey(),
-    roomId: varchar("room_id", { length: 64 }).notNull(),
-    sender: varchar("sender", { length: 64 }).notNull(),
-    senderName: varchar("sender_name", { length: 64 }).notNull(),
-    text: text("text").notNull(),
-    image: text("image"),
-    timestamp: varchar("timestamp", { length: 64 }).notNull()
-  },
-  (table) => ({
-    roomIdx: index("idx_chat_messages_room_id").on(table.roomId)
-  })
-);
-
-// 6. Gift Codes Table
+// 5. Gift Codes Table
 export const giftCodes = mysqlTable(
   "gift_codes",
   {
@@ -191,13 +112,10 @@ export const giftCodes = mysqlTable(
 );
 
 // 7. Site Configuration Table
-export const siteConfig = mysqlTable(
-  "site_config",
-  {
-    id: varchar("id", { length: 32 }).primaryKey().default("main"),
-    configJson: json("config_json").notNull()
-  }
-);
+export const siteConfig = mysqlTable("site_config", {
+  id: varchar("id", { length: 32 }).primaryKey().default("main"),
+  configJson: json("config_json").notNull()
+});
 
 // 8. Transactions Table
 export const transactions = mysqlTable(
@@ -205,7 +123,7 @@ export const transactions = mysqlTable(
   {
     id: varchar("id", { length: 64 }).primaryKey(),
     userId: varchar("user_id", { length: 32 }).notNull(),
-    type: varchar("type", { length: 32 }).notNull(), // 'deposit'|'withdrawal'|'registration_bonus'|'daily_checkin_bonus'|'gift_code'|'referral_signup_bonus'|'referral_level_income'|'vip_task'|'product_activation'|'daily_yield'
+    type: varchar("type", { length: 32 }).notNull(), // 'deposit'|'withdrawal'|'registration_bonus'|'daily_checkin_bonus'|'gift_code'|'referral_signup_bonus'|'referral_level_income'|'poll_stake'|'poll_payout'|'poll_refund'|'admin_adjustment'
     amount: double("amount").notNull(),
     currency: varchar("currency", { length: 8 }).default("UGX").notNull(),
     status: varchar("status", { length: 32 }).default("pending").notNull(), // 'pending' | 'completed' | 'failed'
@@ -228,40 +146,153 @@ export const transactions = mysqlTable(
   (table) => ({
     userTxIdx: index("idx_transactions_user_id").on(table.userId),
     statusIdx: index("idx_transactions_status").on(table.status),
-    externalReferenceUnique: uniqueIndex("uq_transactions_external_reference").on(table.operator, table.externalReference),
+    externalReferenceUnique: uniqueIndex("uq_transactions_external_reference").on(
+      table.operator,
+      table.externalReference
+    ),
     providerReferenceUnique: uniqueIndex("uq_transactions_provider_reference").on(table.type, table.providerReference)
   })
 );
 
-// Milestone verification records. Rewards are snapshotted so later tier edits
-// cannot change a claim awaiting admin review.
-export const vipTaskClaims = mysqlTable(
-  "vip_task_claims",
+// Poll market tables.
+//
+// Money is integer UGX. A poll is `free` (one vote per account, no money) or
+// `staked` (a vote is a stake in the pool). pools live in poll_outcomes so a
+// settlement divides each outcome's pool without touching a user balance twice.
+export const polls = mysqlTable(
+  "polls",
   {
     id: varchar("id", { length: 64 }).primaryKey(),
-    userId: varchar("user_id", { length: 32 }).notNull(),
-    taskId: varchar("task_id", { length: 64 }).notNull(),
-    category: varchar("category", { length: 64 }).notNull(),
-    taskTitle: varchar("task_title", { length: 255 }).notNull(),
-    reward: double("reward").notNull().default(0),
-    proof: text("proof").notNull(),
-    status: varchar("status", { length: 16 }).notNull().default("pending"),
-    submittedAt: varchar("submitted_at", { length: 64 }).notNull(),
-    reviewedAt: varchar("reviewed_at", { length: 64 }),
-    reviewedBy: varchar("reviewed_by", { length: 32 }),
-    reviewNote: text("review_note")
+    slug: varchar("slug", { length: 96 }).notNull().unique(),
+    question: varchar("question", { length: 255 }).notNull(),
+    description: text("description"),
+    category: varchar("category", { length: 64 }).default("General").notNull(),
+    subcategory: varchar("subcategory", { length: 64 }).default("").notNull(),
+    image: varchar("image", { length: 512 }).default("").notNull(),
+    // "free" | "staked"
+    mode: varchar("mode", { length: 16 }).default("free").notNull(),
+    // "draft" | "open" | "closed" | "settled" | "void"
+    status: varchar("status", { length: 16 }).default("draft").notNull(),
+    rulesText: text("rules_text"),
+    resolutionSourceUrl: varchar("resolution_source_url", { length: 512 }).default("").notNull(),
+    rakeBps: int("rake_bps").default(300).notNull(),
+    minStake: double("min_stake").default(1000).notNull(),
+    // 0 = no per-account cap beyond the balance itself.
+    perUserCap: double("per_user_cap").default(0).notNull(),
+    escrowTotal: double("escrow_total").default(0).notNull(),
+    rakeCollected: double("rake_collected").default(0).notNull(),
+    openedAt: varchar("opened_at", { length: 64 }),
+    closesAt: varchar("closes_at", { length: 64 }).notNull(),
+    resolvedAt: varchar("resolved_at", { length: 64 }),
+    settledOutcomeKey: varchar("settled_outcome_key", { length: 16 }),
+    // Set by a finalized poll resolution; NULL for a direct admin settlement.
+    resolutionId: varchar("resolution_id", { length: 64 }),
+    voidReason: text("void_reason"),
+    createdBy: varchar("created_by", { length: 32 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+    updatedAt: varchar("updated_at", { length: 64 }).notNull()
   },
   (table) => ({
-    userTaskUnique: uniqueIndex("uq_vip_task_claim_user_task").on(table.userId, table.taskId),
-    statusSubmittedIdx: index("idx_vip_task_claim_status_submitted").on(table.status, table.submittedAt),
-    categoryIdx: index("idx_vip_task_claim_category").on(table.category)
+    statusClosesIdx: index("idx_polls_status_closes_at").on(table.status, table.closesAt),
+    categoryIdx: index("idx_polls_category").on(table.category)
   })
 );
 
-// Backward-compatible names used by older server code. Both point to the same
-// physical tables; there is no second database model to migrate.
-export const subscriptions = subscribedNodes;
-export const catalogItems = catalogProducts;
+// One row per outcome (exactly `yes` and `no` in v1) holding that side's pool.
+// voteCount mirrors poll_votes so a free poll can render without a COUNT query.
+export const pollOutcomes = mysqlTable(
+  "poll_outcomes",
+  {
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    key: varchar("key", { length: 16 }).notNull(),
+    label: varchar("label", { length: 32 }).notNull(),
+    /** Short per-side explanation written by the admin for this poll. */
+    description: varchar("description", { length: 255 }),
+    /** Short form shown on cards and buttons, e.g. a team code "MIA". */
+    shortLabel: varchar("short_label", { length: 16 }),
+    /** Representative color for the side's chip and action button. */
+    color: varchar("color", { length: 16 }),
+    /** Optional SVG/PNG mark for the side. */
+    iconUrl: varchar("icon_url", { length: 512 }),
+    poolAmount: double("pool_amount").default(0).notNull(),
+    stakeCount: int("stake_count").default(0).notNull(),
+    voteCount: int("vote_count").default(0).notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.pollId, table.key] })
+  })
+);
+
+// A stake is this row. clientRequestId is generated per submit and UNIQUE per
+// account so a retried or double-tapped stake cannot debit twice.
+export const pollPositions = mysqlTable(
+  "poll_positions",
+  {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 32 }).notNull(),
+    outcomeKey: varchar("outcome_key", { length: 16 }).notNull(),
+    stake: double("stake").notNull(),
+    // "open" | "won" | "lost" | "refunded"
+    status: varchar("status", { length: 16 }).default("open").notNull(),
+    payout: double("payout").default(0).notNull(),
+    clientRequestId: varchar("client_request_id", { length: 64 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+    settledAt: varchar("settled_at", { length: 64 })
+  },
+  (table) => ({
+    userRequestUnique: uniqueIndex("uq_poll_positions_user_request").on(table.userId, table.clientRequestId),
+    pollStatusIdx: index("idx_poll_positions_poll_status").on(table.pollId, table.status),
+    userIdx: index("idx_poll_positions_user_id").on(table.userId)
+  })
+);
+
+// Free mode only: one row per (poll, account). The primary key is the
+// double-vote guard; changing a vote updates outcome_key in place.
+export const pollVotes = mysqlTable(
+  "poll_votes",
+  {
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 32 }).notNull(),
+    outcomeKey: varchar("outcome_key", { length: 16 }).notNull(),
+    createdAt: varchar("created_at", { length: 64 }).notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.pollId, table.userId] })
+  })
+);
+
+// A resolution is a proposed, confirmed, challenge-windowed outcome for a
+// poll. It runs alongside the direct admin settlement, never instead of it:
+// propose → confirm → 2h challenge → finalize. Direct settle stays available
+// when no resolution is active. Every finalize stamps the resolution id on
+// the poll so a settlement can be traced to its path.
+export const pollResolutions = mysqlTable(
+  "poll_resolutions",
+  {
+    id: varchar("id", { length: 64 }).primaryKey(),
+    pollId: varchar("poll_id", { length: 64 }).notNull(),
+    proposedOutcomeKey: varchar("proposed_outcome_key", { length: 16 }).notNull(),
+    note: text("note"),
+    bond: double("bond").default(0).notNull(),
+    status: varchar("status", { length: 24 }).default("proposed").notNull(),
+    proposedBy: varchar("proposed_by", { length: 32 }).notNull(),
+    confirmedBy: varchar("confirmed_by", { length: 32 }),
+    confirmedAt: varchar("confirmed_at", { length: 64 }),
+    challengeDeadline: varchar("challenge_deadline", { length: 64 }),
+    finalizedBy: varchar("finalized_by", { length: 32 }),
+    finalizedAt: varchar("finalized_at", { length: 64 }),
+    challengedBy: varchar("challenged_by", { length: 32 }),
+    challengeNote: text("challenge_note"),
+    cancelledAt: varchar("cancelled_at", { length: 64 }),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+    updatedAt: varchar("updated_at", { length: 64 }).notNull()
+  },
+  (table) => ({
+    pollIdx: index("idx_poll_resolutions_poll").on(table.pollId, table.status),
+    statusIdx: index("idx_poll_resolutions_status").on(table.status)
+  })
+);
 
 // 9. OTP / password-reset codes
 //

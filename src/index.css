@@ -1,9 +1,13 @@
-@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&display=swap');
+@import url("https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap");
+@import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
 
 @theme {
   --font-sans: var(--theme-font-family), "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--theme-font-family), "Sora", sans-serif;
+  /* Every hero number (odds %, pool size, multipliers) is set in Space Grotesk. */
+  --font-grotesk: "Space Grotesk", var(--theme-font-family), "Sora", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --text-xs: 0.9375rem;
@@ -18,26 +22,38 @@
   --text-xl--line-height: 2.1rem;
 }
 
-/* Dynamic Theme CSS Variables Defaults — operator light */
+/* Dynamic Theme CSS Variables Defaults — electric blue */
 :root {
-  color-scheme: light dark;
-  --theme-font-family: 'Sora', 'Outfit', sans-serif;
+  color-scheme: light;
+  --theme-font-family: "Sora", "Outfit", sans-serif;
   --theme-font-base: 17px;
-  --theme-primary: #65A30D;
-  --theme-primary-shadow: #3F6212;
-  --theme-accent: #4D7C0F;
-  --theme-accent-shadow: #365314;
-  --theme-secondary: #84CC16;
-  --theme-secondary-shadow: #4D7C0F;
-  --theme-on-primary: #FFFFFF;
-  --theme-bg: #F7FEE7;
-  --theme-card-bg: rgba(255,255,255,0.9);
-  --theme-card-border: rgba(26,46,5,0.1);
-  --theme-card-shadow: #E3E8CF;
+  --theme-primary: #070bdc;
+  --theme-primary-shadow: #05068f;
+  --theme-accent: #4f5bff;
+  --theme-accent-shadow: #070bdc;
+  --theme-secondary: #7f8bff;
+  --theme-secondary-shadow: #3d4bff;
+  --theme-on-primary: #ffffff;
+  --theme-bg: #f4f7fc;
+  --theme-card-bg: rgba(255, 255, 255, 0.86);
+  --theme-card-border: rgba(15, 23, 42, 0.1);
+  --theme-card-shadow: #d7deea;
+  /* Raised surface: the open-positions banner sits above cards, not in them. */
+  --theme-raised-bg: #e9eef9;
   --theme-radius: 1.25rem;
   --input-radius: 0.625rem;
-  --theme-text: #1A2E05;
-  --theme-text-muted: #5B6B4C;
+  --theme-text: #0b1220;
+  --theme-text-muted: #475a72;
+  /* Outcome colours: a poll's two sides are electric blue and red, never themed. */
+  --theme-yes: #070bdc;
+  --theme-yes-soft: rgba(7, 11, 220, 0.1);
+  --theme-yes-border: rgba(7, 11, 220, 0.38);
+  --theme-no: #e8142b;
+  --theme-no-soft: rgba(254, 21, 41, 0.1);
+  --theme-no-border: rgba(254, 21, 41, 0.34);
+  /* Solid fills for charts and large shapes (the tints above are for text). */
+  --theme-yes-fill: #070bdc;
+  --theme-no-fill: #fe1529;
 }
 
 /* (Browser autofill is handled by the single consolidated block below —
@@ -48,20 +64,33 @@ html {
 }
 
 body {
-  font-family: var(--theme-font-family), 'Outfit', sans-serif;
+  font-family: var(--theme-font-family), "Outfit", sans-serif;
   background-color: var(--theme-bg);
   color: var(--theme-text);
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .dark {
-  --theme-bg: #000000;
-  --theme-card-bg: rgba(255,255,255,0.06);
-  --theme-card-border: rgba(198,255,0,0.14);
+  color-scheme: dark;
+  --theme-bg: #070b14;
+  --theme-card-bg: rgba(255, 255, 255, 0.06);
+  --theme-card-border: rgba(127, 139, 255, 0.18);
   --theme-card-shadow: #000000;
-  --theme-text: #F7FEE7;
-  --theme-text-muted: #A3B18A;
-  --theme-on-primary: #1A2E05;
+  --theme-raised-bg: #151d2c;
+  --theme-text: #eaf2ff;
+  --theme-text-muted: #94a6be;
+  --theme-on-primary: #ffffff;
+  --theme-yes: #7f8bff;
+  --theme-yes-soft: rgba(127, 139, 255, 0.16);
+  --theme-yes-border: rgba(127, 139, 255, 0.42);
+  --theme-no: #ff6b78;
+  --theme-no-soft: rgba(255, 107, 120, 0.14);
+  --theme-no-border: rgba(255, 107, 120, 0.38);
+  /* Chart fills stay vivid on dark instead of using the text tints. */
+  --theme-yes-fill: #4f5bff;
+  --theme-no-fill: #fe1529;
 }
 
 /* Motion easing tokens — stronger than the built-in CSS easings, which lack
@@ -188,6 +217,18 @@ textarea {
   color: var(--theme-text);
   border-radius: var(--input-radius);
 }
+
+/* The stake sheet's hero amount: a bare number, no box. Must out-rank the
+   universal preset above (same specificity, later in the sheet). */
+input.input-bare,
+input.input-bare:focus {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0;
+}
 .theme-input::placeholder,
 input::placeholder,
 textarea::placeholder {
@@ -229,7 +270,9 @@ select:-webkit-autofill {
   -webkit-box-shadow: 0 0 0px 1000px color-mix(in srgb, var(--theme-card-bg) 92%, var(--theme-bg)) inset !important;
   box-shadow: 0 0 0px 1000px color-mix(in srgb, var(--theme-card-bg) 92%, var(--theme-bg)) inset !important;
   border-color: var(--theme-card-border) !important;
-  transition: background-color 5000s ease-in-out 0s, color 5000s ease-in-out 0s;
+  transition:
+    background-color 5000s ease-in-out 0s,
+    color 5000s ease-in-out 0s;
 }
 
 /* Frosted inputs (auth + admin login, bg-[var(--theme-bg)]/60 + backdrop-blur-xl):
@@ -253,7 +296,9 @@ select:-webkit-autofill {
   border-color: var(--theme-card-border) !important;
   transition: background-color 5000s ease-in-out 0s;
 }
-input:-webkit-autofill::first-line { font-size: 14px; }
+input:-webkit-autofill::first-line {
+  font-size: 14px;
+}
 
 /* Phone field digits box — seamless inside the single field wrapper.
    The universal input preset above must not repaint this box, or the field
@@ -299,13 +344,15 @@ input.phone-input:-internal-autofill-selected {
   border-color: transparent !important;
 }
 
-
 /* Dynamic Adaptive Card Utilities */
 .theme-card,
 .card-playful-3d {
   background-color: var(--theme-card-bg);
   border-radius: var(--theme-radius);
-  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 /* 1. Solid Clean Card Style */
@@ -469,7 +516,7 @@ input.phone-input:-internal-autofill-selected {
 
 [data-card-style="solid"] .theme-input {
   border: 1px solid var(--theme-card-border);
-  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
 }
 [data-card-style="solid"] .theme-input:focus {
   border-color: var(--theme-primary);
@@ -510,8 +557,10 @@ input.phone-input:-internal-autofill-selected {
   color: var(--theme-text) !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   border-radius: var(--theme-radius) !important;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2), 0 4px 0 var(--theme-card-shadow) !important;
-  font-family: var(--theme-font-family), 'Outfit', sans-serif !important;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.2),
+    0 4px 0 var(--theme-card-shadow) !important;
+  font-family: var(--theme-font-family), "Outfit", sans-serif !important;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-type="success"] {
@@ -532,37 +581,54 @@ input.phone-input:-internal-autofill-selected {
   opacity: 0.85 !important;
 }
 
-/* Run progress fill — glossy lime ramp. Self-contained hex stops (never
+/* Run progress fill — glossy blue ramp. Self-contained hex stops (never
    theme-*) so the bar renders identically in both presets. */
 .run-progress-fill {
   position: relative;
   overflow: hidden;
   border-radius: 999px;
-  background: linear-gradient(180deg, #FFFFFF 0%, #ECFCCB 22%, #C6FF00 48%, #84CC16 76%, #4D7C0F 100%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.85), inset 0 -3px 6px rgba(110,79,14,0.35);
+  background: linear-gradient(180deg, #ffffff 0%, #dbeafe 22%, #93c5fd 48%, #3b82f6 76%, #1d4ed8 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -3px 6px rgba(30, 58, 138, 0.35);
 }
 .run-progress-fill::before {
   content: "";
   position: absolute;
-  left: 6%; right: 6%; top: 8%; height: 40%;
+  left: 6%;
+  right: 6%;
+  top: 8%;
+  height: 40%;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255,255,255,0.85), rgba(255,255,255,0));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0));
   pointer-events: none;
 }
 
 /* Battery cells — lit cells breathe in a left-to-right chase while charging.
    Per-cell animation-delay (inline) turns the pulse into a traveling wave. */
 @keyframes cell-charge {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
 }
 .cell-charge {
   animation: cell-charge 2.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .spark-draw, .spark-dot { animation: none; }
-  .spark-draw { stroke-dashoffset: 0; }
-  .spark-dot { opacity: 1; }
+  .spark-draw,
+  .spark-dot {
+    animation: none;
+  }
+  .spark-draw {
+    stroke-dashoffset: 0;
+  }
+  .spark-dot {
+    opacity: 1;
+  }
 }
 
 /* Tile/button sheen — light sweep for actionable surfaces. */
@@ -574,16 +640,23 @@ input.phone-input:-internal-autofill-selected {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,0.35) 50%, transparent 70%);
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.35) 50%, transparent 70%);
   animation: tile-shimmer-x 2.2s ease-in-out infinite;
   pointer-events: none;
 }
 @keyframes tile-shimmer-x {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tile-shimmer::after { animation: none; display: none; }
+  .tile-shimmer::after {
+    animation: none;
+    display: none;
+  }
 }
 
 /* Gated tile sheen — one sweep every 5s (2.2s sweep, then idle).
@@ -596,22 +669,36 @@ input.phone-input:-internal-autofill-selected {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,0.35) 50%, transparent 70%);
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.35) 50%, transparent 70%);
   animation: tile-shimmer-5s-x 5s ease-in-out infinite;
   pointer-events: none;
 }
 @keyframes tile-shimmer-5s-x {
-  0% { transform: translateX(-100%); }
-  44% { transform: translateX(100%); }
-  100% { transform: translateX(100%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  44% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tile-shimmer-5s::after { animation: none; display: none; }
+  .tile-shimmer-5s::after {
+    animation: none;
+    display: none;
+  }
 }
 
 /* AI thinking shimmer — gradient sweep across text (apple-design: calm, non-vestibular feedback) */
 .animate-shimmer {
-  background: linear-gradient(100deg, var(--theme-primary) 20%, color-mix(in srgb, var(--theme-primary) 35%, white) 40%, var(--theme-primary) 60%);
+  background: linear-gradient(
+    100deg,
+    var(--theme-primary) 20%,
+    color-mix(in srgb, var(--theme-primary) 35%, white) 40%,
+    var(--theme-primary) 60%
+  );
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -619,11 +706,25 @@ input.phone-input:-internal-autofill-selected {
   -webkit-text-fill-color: transparent;
   animation: hut-shimmer-x 2.2s linear infinite;
 }
-@keyframes hut-shimmer-x { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@keyframes hut-shimmer-x {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
 
 /* Round countdown: compositor-only scaleX drain, duration set inline per
    difficulty. onAnimationEnd is the timeout signal — no JS ticking. */
-@keyframes hut-round-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes hut-round-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
 .round-timer-fill {
   transform-origin: left center;
   animation-name: hut-round-timer;
@@ -637,7 +738,12 @@ input.phone-input:-internal-autofill-selected {
    barely-visible motion). Page-gating is by mount: tab views unmount
    off-page. */
 .animate-shimmer-slow {
-  background: linear-gradient(100deg, var(--theme-primary) 20%, color-mix(in srgb, var(--theme-primary) 35%, white) 40%, var(--theme-primary) 60%);
+  background: linear-gradient(
+    100deg,
+    var(--theme-primary) 20%,
+    color-mix(in srgb, var(--theme-primary) 35%, white) 40%,
+    var(--theme-primary) 60%
+  );
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -648,17 +754,38 @@ input.phone-input:-internal-autofill-selected {
 @media (prefers-reduced-motion: reduce) {
   /* Neutralize the transparent-text clipping too — with no animation the
      gradient never paints, so the text must fall back to its normal color. */
-  .animate-shimmer { animation: none; background: none; color: inherit; -webkit-text-fill-color: currentColor; }
-  .animate-shimmer-slow { animation: none; background: none; color: inherit; -webkit-text-fill-color: currentColor; }
-  .splash-logo-pulse { animation: none; }
-  .cell-charge { animation: none; }
+  .animate-shimmer {
+    animation: none;
+    background: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+  .animate-shimmer-slow {
+    animation: none;
+    background: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+  .splash-logo-pulse {
+    animation: none;
+  }
+  .cell-charge {
+    animation: none;
+  }
 }
 
 /* Boot splash logo: grows then settles, looping until the session resolves.
    Compositor-only transform/opacity so it stays smooth on weak devices. */
 @keyframes splash-logo-pulse {
-  0%, 100% { transform: scale(1); opacity: 0.8; }
-  50% { transform: scale(1.25); opacity: 1; }
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
 }
 .splash-logo-pulse {
   animation: splash-logo-pulse 1.6s ease-in-out infinite;
@@ -668,8 +795,13 @@ input.phone-input:-internal-autofill-selected {
 /* Available streak tile: gentle scale pulse to draw the eye to the
    check-in action. */
 @keyframes streak-tile-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.06); }
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
 }
 .streak-tile-pulse {
   animation: streak-tile-pulse 1.4s ease-in-out infinite;
@@ -693,7 +825,9 @@ input.phone-input:-internal-autofill-selected {
    (hover: hover) and (pointer: fine) so a tap on touch never latches a
    sticky hover state. */
 .lift-card {
-  transition: transform 200ms var(--ease-out), border-color 200ms var(--ease-out);
+  transition:
+    transform 200ms var(--ease-out),
+    border-color 200ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .lift-card:hover {
@@ -779,7 +913,9 @@ input.phone-input:-internal-autofill-selected {
    interaction is gated behind a fine pointer so a tap on touch never
    latches a sticky highlight. */
 .pnl-bar {
-  transition: transform 180ms var(--ease-out), background-color 180ms var(--ease-out),
+  transition:
+    transform 180ms var(--ease-out),
+    background-color 180ms var(--ease-out),
     opacity 180ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -963,4 +1099,36 @@ input.phone-input:-internal-autofill-selected {
   .float-stage.is-idle::after {
     opacity: 0.5;
   }
+}
+
+/* ui-sdk parts are unstyled; map its tokens to the active app theme so a new
+   admin surface matches the rest of the console. Unlayered :root wins over
+   the layered defaults in @ui-sdk/core/web.css. */
+:root {
+  --ui-background: var(--theme-card-bg);
+  --ui-foreground: var(--theme-text);
+  --ui-muted: color-mix(in srgb, var(--theme-bg) 75%, var(--theme-card-bg));
+  --ui-muted-foreground: var(--theme-text-muted);
+  --ui-border: var(--theme-card-border);
+  --ui-input: var(--theme-card-border);
+  --ui-primary: var(--theme-primary);
+  --ui-primary-foreground: var(--theme-on-primary);
+  --ui-destructive: #dc2626;
+  --ui-ring: var(--theme-primary);
+  --ui-ring-border: var(--theme-primary);
+  --ui-radius: calc(var(--theme-radius) - 0.5rem);
+}
+
+/* Soft loading placeholder: a slow opacity breathe, not the 1s pulse that reads as a flash. */
+@keyframes skeleton-soft {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+.skeleton-soft {
+  animation: skeleton-soft 2.8s ease-in-out infinite;
 }

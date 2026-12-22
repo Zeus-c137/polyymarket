@@ -43,6 +43,8 @@ export interface CurrencyContextValue {
   exchangeRate: number;
   /** Formats a UGX amount into this viewer's currency. */
   formatCurrency: (amountUgx: number) => string;
+  /** Formats a UGX amount shortform (1k, 500k, 2M) for pills and chips. */
+  formatCompact: (amountUgx: number) => string;
   /** Formats a UGX amount as a bare number in this viewer's currency (no symbol). */
   formatAmount: (amountUgx: number) => string;
   /** The active currency's symbol, for labels that need it separately. */
@@ -72,7 +74,7 @@ function formatConverted(amountUgx: number, exchangeRate: number): string {
   if (converted < 0.01) return `${sign}${converted.toFixed(4)}`;
   return `${sign}${converted.toLocaleString("en-US", {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 2
   })}`;
 }
 
@@ -82,6 +84,30 @@ function formatAmountIn(currency: Currency, amountUgx: number, exchangeRate: num
     return Math.round(value).toLocaleString("en-US");
   }
   return formatConverted(value, exchangeRate);
+}
+
+/**
+ * Shortform for space-constrained pills: 1k, 500k, 2M.
+ *
+ * One decimal below 100 of a unit (1.5k), whole numbers above it (500k), and
+ * the unit is bumped before the value can read "1000k". Never used where the
+ * exact amount matters (balances, receipts) — only for volume and chip labels.
+ */
+export function compactNumber(value: number): string {
+  const abs = Math.abs(Number.isFinite(value) ? value : 0);
+  const sign = value < 0 ? "-" : "";
+  const oneDecimal = (n: number) => String(n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+  if (abs >= 999_950_000) return `${sign}${oneDecimal(abs / 1_000_000_000)}B`;
+  if (abs >= 999_950) return `${sign}${oneDecimal(abs / 1_000_000)}M`;
+  if (abs >= 1_000) return `${sign}${oneDecimal(abs / 1_000)}k`;
+  return `${sign}${Math.round(abs)}`;
+}
+
+export function formatCompactIn(currency: Currency, amountUgx: number, exchangeRate: number): string {
+  const value = Number.isFinite(amountUgx) ? amountUgx : 0;
+  if (currency === "UGX") return `UGX ${compactNumber(value)}`;
+  const rate = exchangeRate > 0 ? exchangeRate : EXCHANGE_RATE;
+  return `$${compactNumber(value / rate)}`;
 }
 
 /**
@@ -123,7 +149,11 @@ export function currencyForPhone(raw: string | null | undefined): Currency {
  * country — a Rwandan "712345678" is shaped exactly like a Ugandan number.
  */
 export function currencyForCountryCode(code: string | null | undefined): Currency {
-  return String(code || "").trim().toUpperCase() === "UG" ? "UGX" : "USD";
+  return String(code || "")
+    .trim()
+    .toUpperCase() === "UG"
+    ? "UGX"
+    : "USD";
 }
 
 /**
@@ -158,7 +188,7 @@ export const COUNTRY_FLAGS: Record<string, string> = {
   KE: "/flags/kenya.svg",
   ZA: "/flags/south-africa.svg",
   NG: "/flags/nigeria.png",
-  US: "/flags/united-states.png",
+  US: "/flags/united-states.png"
 };
 
 /**
@@ -174,7 +204,7 @@ const DIAL_TO_COUNTRY: Record<string, string> = {
   "254": "KE",
   "27": "ZA",
   "234": "NG",
-  "1": "US",
+  "1": "US"
 };
 
 /**
@@ -206,16 +236,28 @@ export function countryForPhone(raw: string | null | undefined): string | null {
 // Preference persistence
 // ---------------------------------------------------------------------------
 
-const PREFERENCE_KEY = "rentdue_currency_preference";
+const PREFERENCE_KEY = "app_currency_preference";
 // Written by the previous (self-disabling) currency module. Cleared once so a
 // stale "USD" left over from that version cannot silently pin the currency.
 const LEGACY_KEYS = ["user_currency", "user_currency_preference"];
+// Pre-rename keys. Their value is a real choice, so it is moved, not cleared.
+const LEGACY_PREFERENCE_KEYS = ["pollmarket_currency_preference", "rentdue_currency_preference"];
 
 export function loadCurrencyPreference(): CurrencyPreference {
   try {
     if (typeof window === "undefined") return "auto";
     for (const key of LEGACY_KEYS) window.localStorage.removeItem(key);
-    const stored = window.localStorage.getItem(PREFERENCE_KEY);
+    let stored = window.localStorage.getItem(PREFERENCE_KEY);
+    if (!stored) {
+      for (const legacyKey of LEGACY_PREFERENCE_KEYS) {
+        const legacy = window.localStorage.getItem(legacyKey);
+        if (!legacy) continue;
+        stored = legacy;
+        window.localStorage.setItem(PREFERENCE_KEY, legacy);
+        window.localStorage.removeItem(legacyKey);
+        break;
+      }
+    }
     if (stored === "UGX" || stored === "USD" || stored === "auto") return stored;
   } catch {
     // Private mode / storage disabled — the automatic rule still applies.
@@ -244,10 +286,7 @@ export function saveCurrencyPreference(preference: CurrencyPreference): void {
  * This is the single choke point: every caller resolves through here, so no path
  * can bypass the rule.
  */
-export function resolveCurrency(
-  preference: CurrencyPreference,
-  auto: Currency
-): Currency {
+export function resolveCurrency(preference: CurrencyPreference, auto: Currency): Currency {
   if (auto === "UGX") {
     return preference === "USD" ? "USD" : "UGX";
   }
@@ -278,8 +317,9 @@ export function buildCurrencyValue(
     setPreference: options?.setPreference ?? (() => {}),
     exchangeRate: rate,
     formatCurrency: (amountUgx: number) => formatIn(currency, amountUgx, rate),
+    formatCompact: (amountUgx: number) => formatCompactIn(currency, amountUgx, rate),
     formatAmount: (amountUgx: number) => formatAmountIn(currency, amountUgx, rate),
-    unitLabel: currency === "UGX" ? "UGX" : "$",
+    unitLabel: currency === "UGX" ? "UGX" : "$"
   };
 }
 
@@ -316,7 +356,12 @@ export function useCurrency(
   // A nested consumer with no opinion of its own inherits the provider's answer
   // wholesale, including the preference and the setter — otherwise a toggle deep
   // in the tree would read a preference it could not change.
-  if (phone === undefined && options?.preference === undefined && !options?.forceUgx && options?.countryCode === undefined) {
+  if (
+    phone === undefined &&
+    options?.preference === undefined &&
+    !options?.forceUgx &&
+    options?.countryCode === undefined
+  ) {
     if (exchangeRate === undefined || exchangeRate === null) return inherited;
     return {
       ...inherited,
@@ -327,8 +372,8 @@ export function useCurrency(
         phone: inherited.phone,
         countryCode: inherited.countryCode,
         preference: inherited.preference,
-        setPreference: inherited.setPreference,
-      }),
+        setPreference: inherited.setPreference
+      })
     };
   }
 
@@ -356,10 +401,7 @@ export function useCurrency(
 
   const currency = resolveCurrency(preference, auto);
 
-  const rate =
-    Number(exchangeRate) ||
-    (options?.forceUgx ? EXCHANGE_RATE : inherited?.exchangeRate) ||
-    EXCHANGE_RATE;
+  const rate = Number(exchangeRate) || (options?.forceUgx ? EXCHANGE_RATE : inherited?.exchangeRate) || EXCHANGE_RATE;
 
   return useMemo(
     () =>
@@ -368,22 +410,14 @@ export function useCurrency(
         phone: phone ?? null,
         countryCode: options?.countryCode ?? null,
         preference,
-        setPreference: options?.setPreference ?? inherited?.setPreference,
+        setPreference: options?.setPreference ?? inherited?.setPreference
       }),
     [currency, auto, rate, phone, preference, options?.setPreference, inherited?.setPreference]
   );
 }
 
-const CurrencyContext = createContext<CurrencyContextValue | null>(
-  buildCurrencyValue("UGX", EXCHANGE_RATE)
-);
+const CurrencyContext = createContext<CurrencyContextValue | null>(buildCurrencyValue("UGX", EXCHANGE_RATE));
 
-export function CurrencyProvider({
-  value,
-  children,
-}: {
-  value: CurrencyContextValue;
-  children: ReactNode;
-}) {
+export function CurrencyProvider({ value, children }: { value: CurrencyContextValue; children: ReactNode }) {
   return <CurrencyContext.Provider value={value}>{children}</CurrencyContext.Provider>;
 }

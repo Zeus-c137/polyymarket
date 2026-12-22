@@ -24,7 +24,7 @@ export function getDb(): AppDb | null {
 
     const database = decodeURIComponent(urlObj.pathname.replace(/^\//, ""));
     if (!database) throw new Error("DATABASE_URL must include a database name");
-    
+
     // Build connection config object
     // Pool sizing is environment-driven so a busier host can raise it without a
     // code change. queueLimit is deliberately finite: an unbounded queue turns
@@ -37,19 +37,26 @@ export function getDb(): AppDb | null {
       password: decodeURIComponent(urlObj.password),
       database,
       waitForConnections: true,
-      connectionLimit: Number.isFinite(Number(process.env.DB_POOL_MAX)) && Number(process.env.DB_POOL_MAX) > 0 ? Number(process.env.DB_POOL_MAX) : 50,
-      queueLimit: Number.isFinite(Number(process.env.DB_QUEUE_LIMIT)) && Number(process.env.DB_QUEUE_LIMIT) >= 0 ? Number(process.env.DB_QUEUE_LIMIT) : 200,
-      connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT_MS) > 0 ? Number(process.env.DB_CONNECT_TIMEOUT_MS) : 10_000,
+      connectionLimit:
+        Number.isFinite(Number(process.env.DB_POOL_MAX)) && Number(process.env.DB_POOL_MAX) > 0
+          ? Number(process.env.DB_POOL_MAX)
+          : 50,
+      queueLimit:
+        Number.isFinite(Number(process.env.DB_QUEUE_LIMIT)) && Number(process.env.DB_QUEUE_LIMIT) >= 0
+          ? Number(process.env.DB_QUEUE_LIMIT)
+          : 200,
+      connectTimeout:
+        Number(process.env.DB_CONNECT_TIMEOUT_MS) > 0 ? Number(process.env.DB_CONNECT_TIMEOUT_MS) : 10_000,
       enableKeepAlive: true,
-      keepAliveInitialDelay: 10000,
+      keepAliveInitialDelay: 10000
     };
-    
+
     if (process.env.DB_SSL === "true" || process.env.SSL_MODE?.toUpperCase() === "REQUIRED") {
       config.ssl = {
-        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === "true",
+        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === "true"
       };
     }
-    
+
     if (!poolInstance) {
       poolInstance = mysql.createPool(config);
     }
@@ -79,19 +86,20 @@ export async function ensureDatabaseSchema(): Promise<void> {
       telegram_id VARCHAR(32) NULL,
       username VARCHAR(64) NOT NULL,
       country_code VARCHAR(8) NULL,
+      avatar_url VARCHAR(512) DEFAULT '',
       password VARCHAR(255) NOT NULL,
       invite_code VARCHAR(64) NOT NULL UNIQUE,
       referred_by_code VARCHAR(64) DEFAULT '',
       operator VARCHAR(16) DEFAULT 'MTN',
       points DOUBLE NOT NULL DEFAULT 0,
-      recharge_balance DOUBLE NOT NULL DEFAULT 0,
       withdrawn_cash DOUBLE NOT NULL DEFAULT 0,
       total_deposits DOUBLE NOT NULL DEFAULT 0,
       ai_income DOUBLE NOT NULL DEFAULT 0,
+      staked_total DOUBLE NOT NULL DEFAULT 0,
+      winnings_total DOUBLE NOT NULL DEFAULT 0,
+      tax_withheld_total DOUBLE NOT NULL DEFAULT 0,
       invites_count INT NOT NULL DEFAULT 0,
       referral_rewards_earned DOUBLE NOT NULL DEFAULT 0,
-      claimed_vip_tasks JSON NOT NULL,
-      claimed_tier_rewards JSON NULL,
       locked BOOLEAN NOT NULL DEFAULT FALSE,
       usdt_address VARCHAR(255) DEFAULT '',
       last_checkin_date VARCHAR(32) DEFAULT '',
@@ -118,36 +126,6 @@ export async function ensureDatabaseSchema(): Promise<void> {
       INDEX idx_user_otp_contact_purpose (contact, purpose),
       INDEX idx_user_otp_expires_at (expires_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-    `CREATE TABLE IF NOT EXISTS subscribed_nodes (
-      id VARCHAR(64) NOT NULL PRIMARY KEY,
-      user_id VARCHAR(32) NOT NULL,
-      item_id VARCHAR(64) NOT NULL,
-      item_name VARCHAR(128) NOT NULL,
-      image VARCHAR(255) NOT NULL,
-      amount DOUBLE NOT NULL,
-      duration INT NOT NULL,
-      daily_yield DOUBLE NOT NULL,
-      start_date VARCHAR(64) NOT NULL,
-      end_date VARCHAR(64) NOT NULL,
-      last_claimed_date VARCHAR(32) NOT NULL,
-      total_earned DOUBLE NOT NULL DEFAULT 0,
-      status VARCHAR(16) NOT NULL DEFAULT 'active',
-      INDEX idx_subscribed_nodes_user_id (user_id),
-      INDEX idx_subscribed_nodes_status (status)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-    `CREATE TABLE IF NOT EXISTS catalog_products (
-      id VARCHAR(64) NOT NULL PRIMARY KEY,
-      name VARCHAR(128) NOT NULL,
-      image VARCHAR(255) NOT NULL,
-      image_url VARCHAR(512) DEFAULT '',
-      amount DOUBLE NOT NULL,
-      duration INT NOT NULL,
-      daily_yield DOUBLE NOT NULL,
-      category VARCHAR(32) NOT NULL DEFAULT 'DS',
-      invite_bonus_percent DOUBLE NOT NULL DEFAULT 0,
-      out_of_stock BOOLEAN NOT NULL DEFAULT FALSE,
-      disabled BOOLEAN NOT NULL DEFAULT FALSE
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     `CREATE TABLE IF NOT EXISTS notifications (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
       user_id VARCHAR(32) NOT NULL,
@@ -158,16 +136,6 @@ export async function ensureDatabaseSchema(): Promise<void> {
       metadata JSON NULL,
       timestamp VARCHAR(64) NOT NULL,
       INDEX idx_notifications_user_id (user_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-    `CREATE TABLE IF NOT EXISTS chat_messages (
-      id VARCHAR(64) NOT NULL PRIMARY KEY,
-      room_id VARCHAR(64) NOT NULL,
-      sender VARCHAR(64) NOT NULL,
-      sender_name VARCHAR(64) NOT NULL,
-      text TEXT NOT NULL,
-      image TEXT NULL,
-      timestamp VARCHAR(64) NOT NULL,
-      INDEX idx_chat_messages_room_id (room_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     `CREATE TABLE IF NOT EXISTS gift_codes (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -208,23 +176,6 @@ export async function ensureDatabaseSchema(): Promise<void> {
       UNIQUE INDEX uq_transactions_external_reference (operator, external_reference),
       UNIQUE INDEX uq_transactions_provider_reference (type, provider_reference)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-    `CREATE TABLE IF NOT EXISTS vip_task_claims (
-      id VARCHAR(64) NOT NULL PRIMARY KEY,
-      user_id VARCHAR(32) NOT NULL,
-      task_id VARCHAR(64) NOT NULL,
-      category VARCHAR(64) NOT NULL,
-      task_title VARCHAR(255) NOT NULL,
-      reward DOUBLE NOT NULL DEFAULT 0,
-      proof TEXT NOT NULL,
-      status VARCHAR(16) NOT NULL DEFAULT 'pending',
-      submitted_at VARCHAR(64) NOT NULL,
-      reviewed_at VARCHAR(64) NULL,
-      reviewed_by VARCHAR(32) NULL,
-      review_note TEXT NULL,
-      UNIQUE INDEX uq_vip_task_claim_user_task (user_id, task_id),
-      INDEX idx_vip_task_claim_status_submitted (status, submitted_at),
-      INDEX idx_vip_task_claim_category (category)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     `CREATE TABLE IF NOT EXISTS announcements (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
       title VARCHAR(255) NOT NULL,
@@ -235,23 +186,91 @@ export async function ensureDatabaseSchema(): Promise<void> {
       tag VARCHAR(64) NULL,
       created_at VARCHAR(64) NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-    `CREATE TABLE IF NOT EXISTS collectibles (
+    `CREATE TABLE IF NOT EXISTS polls (
       id VARCHAR(64) NOT NULL PRIMARY KEY,
-      user_id VARCHAR(32) NOT NULL,
-      subscription_id VARCHAR(64) NOT NULL UNIQUE,
-      item_id VARCHAR(64) NOT NULL,
-      item_name VARCHAR(128) NOT NULL,
+      slug VARCHAR(96) NOT NULL UNIQUE,
+      question VARCHAR(255) NOT NULL,
+      description TEXT NULL,
+      category VARCHAR(64) NOT NULL DEFAULT 'General',
+      subcategory VARCHAR(64) NOT NULL DEFAULT '',
       image VARCHAR(512) NOT NULL DEFAULT '',
-      amount DOUBLE NOT NULL DEFAULT 0,
-      duration INT NOT NULL DEFAULT 0,
-      total_earned DOUBLE NOT NULL DEFAULT 0,
-      completed_at VARCHAR(64) NOT NULL,
-      serial INT NOT NULL DEFAULT 0,
-      rarity VARCHAR(16) NOT NULL DEFAULT 'common',
-      claimed_at VARCHAR(64) NULL,
-      INDEX idx_collectibles_user_id (user_id),
-      INDEX idx_collectibles_item_id (item_id)
+      mode VARCHAR(16) NOT NULL DEFAULT 'free',
+      status VARCHAR(16) NOT NULL DEFAULT 'draft',
+      rules_text TEXT NULL,
+      resolution_source_url VARCHAR(512) NOT NULL DEFAULT '',
+      rake_bps INT NOT NULL DEFAULT 300,
+      min_stake DOUBLE NOT NULL DEFAULT 1000,
+      per_user_cap DOUBLE NOT NULL DEFAULT 0,
+      escrow_total DOUBLE NOT NULL DEFAULT 0,
+      rake_collected DOUBLE NOT NULL DEFAULT 0,
+      opened_at VARCHAR(64) NULL,
+      closes_at VARCHAR(64) NOT NULL,
+      resolved_at VARCHAR(64) NULL,
+      settled_outcome_key VARCHAR(16) NULL,
+            resolution_id VARCHAR(64) NULL,
+            void_reason TEXT NULL,
+      created_by VARCHAR(32) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      updated_at VARCHAR(64) NOT NULL,
+      INDEX idx_polls_status_closes_at (status, closes_at),
+      INDEX idx_polls_category (category)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_outcomes (
+      poll_id VARCHAR(64) NOT NULL,
+      \`key\` VARCHAR(16) NOT NULL,
+      label VARCHAR(32) NOT NULL,
+      description VARCHAR(255) NULL,
+      short_label VARCHAR(16) NULL,
+      color VARCHAR(16) NULL,
+      icon_url VARCHAR(512) NULL,
+      pool_amount DOUBLE NOT NULL DEFAULT 0,
+      stake_count INT NOT NULL DEFAULT 0,
+      vote_count INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (poll_id, \`key\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_positions (
+      id VARCHAR(64) NOT NULL PRIMARY KEY,
+      poll_id VARCHAR(64) NOT NULL,
+      user_id VARCHAR(32) NOT NULL,
+      outcome_key VARCHAR(16) NOT NULL,
+      stake DOUBLE NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'open',
+      payout DOUBLE NOT NULL DEFAULT 0,
+      client_request_id VARCHAR(64) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      settled_at VARCHAR(64) NULL,
+      UNIQUE INDEX uq_poll_positions_user_request (user_id, client_request_id),
+      INDEX idx_poll_positions_poll_status (poll_id, status),
+      INDEX idx_poll_positions_user_id (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_votes (
+          poll_id VARCHAR(64) NOT NULL,
+          user_id VARCHAR(32) NOT NULL,
+          outcome_key VARCHAR(16) NOT NULL,
+          created_at VARCHAR(64) NOT NULL,
+          PRIMARY KEY (poll_id, user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS poll_resolutions (
+          id VARCHAR(64) NOT NULL PRIMARY KEY,
+          poll_id VARCHAR(64) NOT NULL,
+          proposed_outcome_key VARCHAR(16) NOT NULL,
+          note TEXT NULL,
+          bond DOUBLE NOT NULL DEFAULT 0,
+          status VARCHAR(24) NOT NULL DEFAULT 'proposed',
+          proposed_by VARCHAR(32) NOT NULL,
+          confirmed_by VARCHAR(32) NULL,
+          confirmed_at VARCHAR(64) NULL,
+          challenge_deadline VARCHAR(64) NULL,
+          finalized_by VARCHAR(32) NULL,
+          finalized_at VARCHAR(64) NULL,
+          challenged_by VARCHAR(32) NULL,
+          challenge_note TEXT NULL,
+          cancelled_at VARCHAR(64) NULL,
+          created_at VARCHAR(64) NOT NULL,
+          updated_at VARCHAR(64) NOT NULL,
+          INDEX idx_poll_resolutions_poll (poll_id, status),
+          INDEX idx_poll_resolutions_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   ];
 
   const connection = poolInstance.promise();
@@ -261,6 +280,33 @@ export async function ensureDatabaseSchema(): Promise<void> {
 
   await connection.query("ALTER TABLE users MODIFY COLUMN invite_code VARCHAR(64) NOT NULL");
   await connection.query("ALTER TABLE users MODIFY COLUMN referred_by_code VARCHAR(64) DEFAULT ''");
+
+  try {
+    await connection.query("ALTER TABLE polls ADD COLUMN resolution_id VARCHAR(64) NULL");
+  } catch (error: any) {
+    if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+  }
+
+  // Subcategory under the poll's main category (e.g. Sports > Football).
+  try {
+    await connection.query("ALTER TABLE polls ADD COLUMN subcategory VARCHAR(64) NOT NULL DEFAULT ''");
+  } catch (error: any) {
+    if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+  }
+
+  // Per-side short descriptions ("Yes: the bill passes", "No: it stalls").
+  for (const [column, type] of [
+    ["description", "VARCHAR(255) NULL"],
+    ["short_label", "VARCHAR(16) NULL"],
+    ["color", "VARCHAR(16) NULL"],
+    ["icon_url", "VARCHAR(512) NULL"]
+  ] as const) {
+    try {
+      await connection.query(`ALTER TABLE poll_outcomes ADD COLUMN ${column} ${type}`);
+    } catch (error: any) {
+      if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+    }
+  }
 
   try {
     await connection.query("ALTER TABLE notifications ADD COLUMN metadata JSON NULL");
@@ -285,7 +331,9 @@ export async function ensureDatabaseSchema(): Promise<void> {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
   }
   try {
-    await connection.query("CREATE UNIQUE INDEX uq_transactions_external_reference ON transactions (operator, external_reference)");
+    await connection.query(
+      "CREATE UNIQUE INDEX uq_transactions_external_reference ON transactions (operator, external_reference)"
+    );
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1061) throw error;
   }
@@ -318,24 +366,19 @@ export async function ensureDatabaseSchema(): Promise<void> {
       WHERE t.type = 'withdrawal'
         AND (t.provider_reference IS NULL OR t.provider_reference = '')
         AND other.provider_reference IS NOT NULL`);
-    await connection.query("UPDATE transactions SET provider_reference = CONCAT('WR-', id) WHERE type = 'withdrawal' AND (provider_reference IS NULL OR provider_reference = '')");
+    await connection.query(
+      "UPDATE transactions SET provider_reference = CONCAT('WR-', id) WHERE type = 'withdrawal' AND (provider_reference IS NULL OR provider_reference = '')"
+    );
   } catch (error: any) {
     // A failure here must not block boot; the index is defence in depth.
     console.warn("[Database] Could not backfill provider_reference:", error instanceof Error ? error.message : error);
   }
   try {
-    await connection.query("CREATE UNIQUE INDEX uq_transactions_provider_reference ON transactions (type, provider_reference)");
+    await connection.query(
+      "CREATE UNIQUE INDEX uq_transactions_provider_reference ON transactions (type, provider_reference)"
+    );
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1061) throw error;
-  }
-
-  // Journey stage rewards: one claim per tier, tracked per user.
-  try {
-    await connection.query("ALTER TABLE users ADD COLUMN claimed_tier_rewards JSON NULL");
-  } catch (error: any) {
-    if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) {
-      throw error;
-    }
   }
 
   try {
@@ -370,6 +413,12 @@ export async function ensureDatabaseSchema(): Promise<void> {
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
   }
+  // Profile picture. Auto-filled from the email, then editable by the user.
+  try {
+    await connection.query("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512) DEFAULT ''");
+  } catch (error: any) {
+    if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) throw error;
+  }
   // Uniqueness only bites on non-NULL values, which is exactly the partial
   // index MySQL cannot express directly.
   try {
@@ -378,95 +427,10 @@ export async function ensureDatabaseSchema(): Promise<void> {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1061) throw error;
   }
 
-  // Full tx-type migration to canonical names (no users: full migrate).
   try {
-    await connection.query(`UPDATE transactions SET type = CASE
-      WHEN LOWER(type) IN ('balance','manual') THEN 'deposit'
-      WHEN LOWER(type) = 'deposit' THEN 'deposit'
-      WHEN LOWER(type) IN ('withdraw','withdrawal') THEN 'withdrawal'
-      WHEN LOWER(type) IN ('gift','register','bonus','reward') THEN 'registration_bonus'
-      WHEN LOWER(type) IN ('checkin','checkin_bonus') THEN 'daily_checkin_bonus'
-      WHEN LOWER(type) = 'voucher' THEN 'gift_code'
-      WHEN LOWER(type) = 'referral' AND JSON_EXTRACT(metadata, '$.level') IS NOT NULL AND JSON_EXTRACT(metadata, '$.level') != 'null' THEN 'referral_level_income'
-      WHEN LOWER(type) = 'referral' THEN 'referral_signup_bonus'
-      WHEN LOWER(type) = 'vip_task' THEN 'vip_task'
-      WHEN LOWER(type) IN ('gpu','gpu_activation','subscription') THEN 'product_activation'
-      WHEN LOWER(type) IN ('yield','daily','daily accumulation') THEN 'daily_yield'
-      ELSE type
-    END WHERE LOWER(type) IN (
-      'balance','manual','withdraw','gift','register','bonus','reward',
-      'checkin','checkin_bonus','voucher','referral','gpu','gpu_activation','subscription','yield','daily','daily accumulation'
-    ) OR type IN ('withdrawal','deposit','vip_task')`);
-  } catch (error: any) {
-    if (String(error?.code || "").includes("ER_NO_SUCH_TABLE")) {
-      // table just created above; nothing to migrate
-    } else {
-      throw error;
-    }
-  }
-
-  // Backfill product_activation metadata.sourceItemName/sourceItemId from catalog/out-of-band.
-  try {
-    await connection.query(`UPDATE transactions t
-      LEFT JOIN subscribed_nodes sn ON JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.subscriptionId')) = sn.id
-      LEFT JOIN catalog_products cp ON cp.id = COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemId')), t.item_id, sn.item_id)
-      SET t.metadata = JSON_SET(
-        COALESCE(t.metadata, JSON_OBJECT()),
-        '$.sourceItemName', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemName')), cp.name, sn.item_name, t.item_id),
-        '$.sourceItemId', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemId')), t.item_id, sn.item_id, cp.id)
-      )
-      WHERE LOWER(t.type) = 'product_activation'
-        AND (JSON_EXTRACT(t.metadata, '$.sourceItemName') IS NULL OR JSON_EXTRACT(t.metadata, '$.sourceItemId') IS NULL)`);
-  } catch (error: any) {
-    // best-effort backfill; ignore if catalog/subscribed_nodes missing or metadata not JSON
-    if (!String(error?.code || "").includes("ER_NO_SUCH_TABLE") && !String(error?.message || "").includes("JSON")) {
-      throw error;
-    }
-  }
-
-  // Backfill daily_yield (Income) metadata for history product name/image without catalog fetch.
-  try {
-    await connection.query(`UPDATE transactions t
-      LEFT JOIN subscribed_nodes sn ON JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.subscriptionId')) = sn.id
-      LEFT JOIN catalog_products cp ON cp.id = COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemId')), t.item_id, sn.item_id)
-      SET t.metadata = JSON_SET(
-        COALESCE(t.metadata, JSON_OBJECT()),
-        '$.sourceItemName', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemName')), cp.name, sn.item_name),
-        '$.sourceItemId', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemId')), t.item_id, sn.item_id, cp.id),
-        '$.sourceItemImage', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemImage')), cp.image_url, cp.image, sn.image)
-      )
-      WHERE LOWER(t.type) = 'daily_yield'
-        AND (JSON_EXTRACT(t.metadata, '$.sourceItemName') IS NULL OR JSON_EXTRACT(t.metadata, '$.sourceItemId') IS NULL OR JSON_EXTRACT(t.metadata, '$.sourceItemImage') IS NULL)`);
-  } catch (error: any) {
-    if (!String(error?.code || "").includes("ER_NO_SUCH_TABLE") && !String(error?.message || "").includes("JSON")) {
-      throw error;
-    }
-  }
-
-  // Repair daily_yield rows whose sourceItemImage is a non-URL value (legacy
-  // catalog `image` fields hold Tailwind gradient keys, not URLs). The
-  // backfill above only covers NULLs; these rows carry an explicit gradient
-  // string that browsers cannot render, so resolve them from the catalog.
-  try {
-    await connection.query(`UPDATE transactions t
-      LEFT JOIN catalog_products cp ON cp.id = COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemId')), t.item_id)
-      SET t.metadata = JSON_SET(
-        t.metadata,
-        '$.sourceItemImage', COALESCE(cp.image_url, cp.image)
-      )
-      WHERE LOWER(t.type) = 'daily_yield'
-        AND JSON_EXTRACT(t.metadata, '$.sourceItemImage') IS NOT NULL
-        AND JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemImage')) NOT LIKE 'http%'
-        AND JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.sourceItemImage')) NOT LIKE 'data:%'
-        AND COALESCE(cp.image_url, cp.image) LIKE 'http%'`);
-  } catch (error: any) {
-    if (!String(error?.code || "").includes("ER_NO_SUCH_TABLE") && !String(error?.message || "").includes("JSON")) {
-      throw error;
-    }
-  }
-
-  try {
-    await connection.query("UPDATE transactions SET status = UPPER(status) WHERE LOWER(status) IN ('completed','successful','pending','failed') AND status != UPPER(status)");
+    await connection.query(
+      "UPDATE transactions SET status = UPPER(status) WHERE LOWER(status) IN ('completed','successful','pending','failed') AND status != UPPER(status)"
+    );
   } catch (error: any) {
     if (String(error?.code || "").includes("ER_NO_SUCH_TABLE")) {
       // table just created above; nothing to normalize
@@ -480,6 +444,19 @@ export async function ensureDatabaseSchema(): Promise<void> {
   } catch (error: any) {
     if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) {
       throw error;
+    }
+  }
+
+  // Poll market counters on the account row. Additive and nullable-safe: every
+  // existing row keeps 0, and CREATE TABLE IF NOT EXISTS cannot add columns to
+  // a database created by an older release, so these need their own ALTERs.
+  for (const column of ["staked_total", "winnings_total", "tax_withheld_total"]) {
+    try {
+      await connection.query(`ALTER TABLE users ADD COLUMN ${column} DOUBLE NOT NULL DEFAULT 0`);
+    } catch (error: any) {
+      if (!String(error?.code || "").includes("DUPLICATE") && error?.errno !== 1060) {
+        throw error;
+      }
     }
   }
 }

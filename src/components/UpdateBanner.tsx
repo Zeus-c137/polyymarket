@@ -20,7 +20,7 @@ const RELOAD_HOLD_MS = 900;
 // skipped instead: that pattern means the server is serving a new worker on every
 // check, and honouring it would bounce the user between builds forever.
 const RELOAD_COOLDOWN_MS = 20_000;
-const RELOAD_KEY = "rentdue_sw_reloaded_at";
+const RELOAD_KEY = "sw_reloaded_at";
 
 function readLastReload(): number {
   try {
@@ -77,10 +77,13 @@ export default function UpdateBanner() {
       const since = Date.now() - readLastReload();
       if (since < RELOAD_COOLDOWN_MS) {
         reloadingRef.current = false;
-        reloadTimerRef.current = window.setTimeout(() => {
-          reloadingRef.current = false;
-          reload();
-        }, RELOAD_COOLDOWN_MS - since + 250);
+        reloadTimerRef.current = window.setTimeout(
+          () => {
+            reloadingRef.current = false;
+            reload();
+          },
+          RELOAD_COOLDOWN_MS - since + 250
+        );
         return;
       }
       markReloaded();
@@ -118,7 +121,7 @@ export default function UpdateBanner() {
       },
       onRegisterError(error) {
         console.warn("[PWA] Service worker registration failed:", error);
-      },
+      }
     });
 
     return () => {

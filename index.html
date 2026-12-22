@@ -3,12 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Polyyma</title>
+    <!-- The server fills the title and social tags from Site Config (set in
+         the admin panel). Nothing here hardcodes the site name. -->
+    <title></title>
 
-    <meta name="description" content="Rent a trading strategy for a fixed term and earn daily returns. Track earnings, complete tasks, earn referral rewards and withdraw via mobile money or USDT." />
-    <meta name="keywords" content="Polyyma" />
+    <meta name="description" content="" />
+    <meta name="keywords" content="prediction market, polls, yes no, parimutuel" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
-    <meta name="theme-color" content="#020617" />
+    <meta name="theme-color" content="#F4F7FC" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <!-- iOS never fires beforeinstallprompt and ignores the manifest's display mode
@@ -17,75 +19,43 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Polyyma" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="/api/manifest.json" />
     <link rel="canonical" href="/" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="/" />
-    <meta property="og:site_name" content="Polyyma" />
-    <meta property="og:title" content="Polyyma" />
-    <meta property="og:description" content="Rent a trading strategy for a fixed term and earn daily returns. Track earnings, complete tasks, earn referral rewards and withdraw via mobile money or USDT." />
+    <meta property="og:site_name" content="" />
+    <meta property="og:title" content="" />
+    <meta property="og:description" content="" />
     <meta property="og:image" content="/social-share.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Polyyma" />
-    <meta name="twitter:description" content="Rent a trading strategy for a fixed term and earn daily returns. Track earnings, complete tasks, earn referral rewards and withdraw via mobile money or USDT." />
+    <meta name="twitter:title" content="" />
+    <meta name="twitter:description" content="" />
     <meta name="twitter:image" content="/social-share.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <script type="application/ld+json">
-    {
-      "@context": "https://schema.org",
-      "@type": "WebSite",
-      "name": "Polyyma",
-      "description": "Rent a trading strategy for a fixed term and earn daily returns.",
-      "inLanguage": "en",
-      "publisher": {
-        "@type": "Organization",
-        "name": "Polyyma",
-        "logo": {
-          "@type": "ImageObject",
-          "url": "__LOGO_URL__"
-        }
-      }
-    }
-    </script>
-    <script>
-    // Paint the last-known theme background before React mounts so reloads
-    // never flash white. No cache (first visit) = untouched default.
-    try {
-      var __boot = JSON.parse(localStorage.getItem("Polyyma_boot_shell") || "null");
-      if (__boot && __boot.bg) {
-        document.documentElement.style.background = __boot.bg;
-        document.addEventListener("DOMContentLoaded", function () {
-          document.body.style.background = __boot.bg;
-        });
-      }
-    } catch (e) {}
-    </script>
+    <link rel="preconnect" href="https://api.dicebear.com" />
   </head>
   <body>
     <div id="root"></div>
     <noscript>
-  <main style="max-width:40rem;margin:0 auto;padding:2rem 1.25rem;font-family:system-ui,sans-serif;color:#0f172a;line-height:1.6">
-    <h1 style="font-size:1.5rem;margin:0 0 0.75rem">Polyyma</h1>
-    <p style="margin:0 0 1rem">
-      Rent a trading strategy for a fixed term and earn daily returns. Track earnings,
-      complete tasks, earn referral rewards and withdraw via mobile money or USDT.
-    </p>
-    <p style="margin:0 0 1.25rem">
-      The app needs JavaScript. Enable it to sign in and open your dashboard.
-    </p>
-    <h2 style="font-size:1.1rem;margin:1.5rem 0 0.5rem">Frequently asked questions</h2>
-    <ul style="padding-left:1.1rem;margin:0">
-      <li><strong>What am I buying?</strong> A strategy rented for a fixed number of days, with the allocation, daily yield and duration shown before you confirm.</li>
-      <li><strong>When do returns show up?</strong> They accrue daily while the cycle runs and land in your balance.</li>
-      <li><strong>What happens when a cycle ends?</strong> The cycle closes, the allocation is released back to you, and the strategy stops.</li>
-      <li><strong>Can I run more than one cycle?</strong> Yes, as long as each one meets its own minimum allocation.</li>
-      <li><strong>How do withdrawals work?</strong> Withdrawals are requested from your balance and reviewed by the team.</li>
-    </ul>
-  </main>
-</noscript>
+      <main
+        style="
+          max-width: 40rem;
+          margin: 0 auto;
+          padding: 2rem 1.25rem;
+          font-family: system-ui, sans-serif;
+          color: #0f172a;
+          line-height: 1.6;
+        "
+      >
+        <h1 style="font-size: 1.5rem; margin: 0 0 0.75rem">Enable JavaScript</h1>
+        <p style="margin: 0 0 1rem">
+          This app needs JavaScript to sign in, load the markets and place a vote or stake. Enable it in your browser
+          and reload the page.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -42,7 +42,7 @@ function readConfig(): MailConfig | null {
   const host = String(process.env.MAIL_HOST || "smtp.gmail.com").trim();
   const port = Number(process.env.MAIL_PORT) > 0 ? Number(process.env.MAIL_PORT) : 465;
   const fromAddress = String(process.env.MAIL_FROM || user).trim();
-  const fromName = String(process.env.MAIL_FROM_NAME || "RentDue").trim();
+  const fromName = String(process.env.MAIL_FROM_NAME || "").trim();
 
   if (!user || !pass) return null;
   if (!fromAddress) return null;
@@ -70,7 +70,7 @@ function getTransporter(): Transporter | null {
       auth: { user: config.user, pass: config.pass },
       connectionTimeout: MAIL_TIMEOUT_MS,
       greetingTimeout: MAIL_TIMEOUT_MS,
-      socketTimeout: MAIL_TIMEOUT_MS,
+      socketTimeout: MAIL_TIMEOUT_MS
     });
     return transporter;
   } catch (error) {
@@ -117,14 +117,14 @@ export async function sendMail(options: SendMailOptions): Promise<boolean> {
 
   try {
     await mailer.sendMail({
-      from: `"${config.fromName}" <${config.fromAddress}>`,
+      from: config.fromName ? `"${config.fromName}" <${config.fromAddress}>` : config.fromAddress,
       to: options.to,
       subject: options.subject,
       text: options.text,
       // When no HTML is supplied, send the plain text only. Some clients show
       // a plaintext-only mail as more trustworthy, which matters for a mail
       // whose entire job is to carry a code.
-      ...(options.html ? { html: options.html } : {}),
+      ...(options.html ? { html: options.html } : {})
     });
     return true;
   } catch (error) {
@@ -164,11 +164,7 @@ function wrap(title: string, bodyHtml: string, footerNote?: string): string {
  * user already knows, and it cannot be forwarded to a third party by a mail
  * scanner that prefetches links.
  */
-export async function sendPasswordResetCode(
-  email: string,
-  code: string,
-  expiresMinutes: number
-): Promise<boolean> {
+export async function sendPasswordResetCode(email: string, code: string, expiresMinutes: number): Promise<boolean> {
   const html = wrap(
     "Reset your password",
     `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;">
@@ -195,9 +191,9 @@ export async function sendPasswordResetCode(
       "",
       "After you sign in, go to Profile -> Account settings to set a new password.",
       "",
-      "If you did not request this, you can ignore this email. Your password has not changed.",
+      "If you did not request this, you can ignore this email. Your password has not changed."
     ].join("\n"),
-    html,
+    html
   });
 }
 
@@ -207,11 +203,7 @@ export async function sendPasswordResetCode(
  * Registration stays instant, but a reset is only ever sent to an address that
  * has been proven, so an unverified address cannot be used to mail a stranger.
  */
-export async function sendEmailVerificationCode(
-  email: string,
-  code: string,
-  expiresMinutes: number
-): Promise<boolean> {
+export async function sendEmailVerificationCode(email: string, code: string, expiresMinutes: number): Promise<boolean> {
   const html = wrap(
     "Confirm your email",
     `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;">
@@ -233,8 +225,8 @@ export async function sendEmailVerificationCode(
       "",
       `The code expires in ${expiresMinutes} minutes.`,
       "",
-      "If you did not create an account, you can ignore this email.",
+      "If you did not create an account, you can ignore this email."
     ].join("\n"),
-    html,
+    html
   });
 }

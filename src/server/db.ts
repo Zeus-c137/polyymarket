@@ -1,13 +1,11 @@
 import crypto from "crypto";
-import path from "path";
 import { ensureDatabaseSchema, ensureUsernameUniqueIndex, getDb, schema } from "../db/index";
 import { and, eq, desc, asc, isNull, inArray, ne, or, sql } from "drizzle-orm";
-import { UserProfile, SubscriptionItem, SubscribedNode, Collectible, CollectibleRarity, ChatMessage, ReferralStat, NotificationItem, SiteConfig } from "../types";
-import { normalizeRarity, rarityForItem } from "../utils/rarity";
+import { UserProfile, ReferralStat, NotificationItem, SiteConfig } from "../types";
 import { sanitizeSiteConfig } from "../utils/themeTokens";
+import { normalizePollCategories } from "../utils/pollCategories";
 import { canonicalTypeOf, normalizeExternalReference } from "../utils/transactionMeta";
-import { dedupeCategories, normalizeVipActionUrl, normalizeVipTask } from "../utils/vip";
-
+import { diceBearAvatarUrl } from "../utils/avatar";
 
 export class DatabaseOperationError extends Error {
   readonly statusCode = 503;
@@ -15,7 +13,9 @@ export class DatabaseOperationError extends Error {
   readonly cause: unknown;
 
   constructor(operation: string, cause?: unknown) {
-    super(`We couldn't ${operation} because the account database is temporarily unavailable. Please try again shortly.`);
+    super(
+      `We couldn't ${operation} because the account database is temporarily unavailable. Please try again shortly.`
+    );
     this.name = "DatabaseOperationError";
     this.operation = operation;
     this.cause = cause;
@@ -121,7 +121,12 @@ export function verifyPassword(stored: string, supplied: string): { ok: boolean;
   }
   try {
     const key = Buffer.from(keyHex, "hex");
-    const derived = crypto.scryptSync(supplied, Buffer.from(saltHex, "hex"), key.length, { N, r, p, maxmem: SCRYPT_MAXMEM });
+    const derived = crypto.scryptSync(supplied, Buffer.from(saltHex, "hex"), key.length, {
+      N,
+      r,
+      p,
+      maxmem: SCRYPT_MAXMEM
+    });
     const ok = derived.length === key.length && crypto.timingSafeEqual(derived, key);
     return { ok, needsRehash: false };
   } catch {
@@ -132,7 +137,9 @@ export function verifyPassword(stored: string, supplied: string): { ok: boolean;
 // Fields that must never leave the server. `emailVerifiedAt` is included so
 // an unverified address is not advertised as usable; the address itself is
 // already visible to the signed-in owner on their profile screen.
-export function publicProfile<T extends { password?: unknown; telegramId?: unknown }>(profile: T | null | undefined): Omit<T, "password" | "telegramId"> | null {
+export function publicProfile<T extends { password?: unknown; telegramId?: unknown }>(
+  profile: T | null | undefined
+): Omit<T, "password" | "telegramId"> | null {
   if (!profile) return null;
   const { password: _dropped, telegramId: _telegramId, ...rest } = profile as T & { telegramId?: unknown };
   return rest;
@@ -168,45 +175,24 @@ function addPlatformDays(dateKey: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-const dailyYieldCatchupDates = new Map<string, string>();
-const dailyYieldCatchupInFlight = new Map<string, Promise<number>>();
-
-export async function ensureUserDailyYields(phone: string): Promise<number> {
-  const normalizedPhone = String(phone || "").trim();
-  if (!normalizedPhone) return 0;
-
-  const today = getPlatformDateKey();
-  if (dailyYieldCatchupDates.get(normalizedPhone) === today) return 0;
-
-  const existingRun = dailyYieldCatchupInFlight.get(normalizedPhone);
-  if (existingRun) return existingRun;
-
-  const run = autoCollectUserYields(normalizedPhone)
-    .then((total) => {
-      dailyYieldCatchupDates.set(normalizedPhone, today);
-      return total;
-    })
-    .finally(() => {
-      dailyYieldCatchupInFlight.delete(normalizedPhone);
-    });
-  dailyYieldCatchupInFlight.set(normalizedPhone, run);
-  return run;
-}
-
 async function migrateUsernameInviteCodes(drizzleDb: any): Promise<void> {
   const migration = await drizzleDb.transaction(async (tx: any) => {
-    const users = await tx.select({
-      phone: schema.users.phone,
-      username: schema.users.username,
-      inviteCode: schema.users.inviteCode,
-      referredByCode: schema.users.referredByCode
-    }).from(schema.users);
+    const users = await tx
+      .select({
+        phone: schema.users.phone,
+        username: schema.users.username,
+        inviteCode: schema.users.inviteCode,
+        referredByCode: schema.users.referredByCode
+      })
+      .from(schema.users);
 
     const normalizedUsernames = new Map<string, { username: string; phones: string[] }>();
     for (const user of users) {
       const username = String(user.username || "").trim();
       if (!username) {
-        throw new Error(`Cannot use username invite codes: account ${user.phone} has an empty username. Set a unique username before restarting.`);
+        throw new Error(
+          `Cannot use username invite codes: account ${user.phone} has an empty username. Set a unique username before restarting.`
+        );
       }
 
       const key = username.toLocaleLowerCase("en-US");
@@ -221,7 +207,9 @@ async function migrateUsernameInviteCodes(drizzleDb: any): Promise<void> {
     const duplicates = Array.from(normalizedUsernames.values()).filter((entry) => entry.phones.length > 1);
     if (duplicates.length > 0) {
       const details = duplicates.map(({ username, phones }) => `"${username}" (${phones.join(", ")})`).join("; ");
-      throw new Error(`Cannot migrate invite codes because usernames must be unique (case-insensitive). Resolve these duplicates and restart: ${details}`);
+      throw new Error(
+        `Cannot migrate invite codes because usernames must be unique (case-insensitive). Resolve these duplicates and restart: ${details}`
+      );
     }
 
     const usernameByOldCode = new Map<string, string>();
@@ -238,29 +226,36 @@ async function migrateUsernameInviteCodes(drizzleDb: any): Promise<void> {
     const referralUpdates = users.flatMap((user: any) => {
       const referredByCode = String(user.referredByCode || "").trim();
       const replacement = usernameByOldCode.get(referredByCode.toLocaleUpperCase("en-US"));
-      return replacement && replacement !== referredByCode
-        ? [{ phone: user.phone, referredByCode: replacement }]
-        : [];
+      return replacement && replacement !== referredByCode ? [{ phone: user.phone, referredByCode: replacement }] : [];
     });
-    const codeUpdates = users.map((user: any) => ({
-      phone: user.phone,
-      originalUsername: String(user.username || ""),
-      username: String(user.username).trim(),
-      inviteCode: String(user.inviteCode || "")
-    })).filter((user: any) => user.originalUsername !== user.username || user.username !== user.inviteCode);
+    const codeUpdates = users
+      .map((user: any) => ({
+        phone: user.phone,
+        originalUsername: String(user.username || ""),
+        username: String(user.username).trim(),
+        inviteCode: String(user.inviteCode || "")
+      }))
+      .filter((user: any) => user.originalUsername !== user.username || user.username !== user.inviteCode);
 
     if (codeUpdates.length === 0 && referralUpdates.length === 0) {
       return { codeCount: 0, referralCount: 0 };
     }
 
     for (const update of referralUpdates) {
-      await tx.update(schema.users)
+      await tx
+        .update(schema.users)
         .set({ referredByCode: update.referredByCode })
         .where(eq(schema.users.phone, update.phone));
     }
 
     if (codeUpdates.length > 0) {
-      const reservedCodes = new Set(users.map((user: any) => String(user.inviteCode || "").trim().toLocaleUpperCase("en-US")));
+      const reservedCodes = new Set(
+        users.map((user: any) =>
+          String(user.inviteCode || "")
+            .trim()
+            .toLocaleUpperCase("en-US")
+        )
+      );
       const temporaryCodes = new Map<string, string>();
       for (const user of users) {
         let code = "";
@@ -272,15 +267,14 @@ async function migrateUsernameInviteCodes(drizzleDb: any): Promise<void> {
       }
 
       for (const user of users) {
-        await tx.update(schema.users)
+        await tx
+          .update(schema.users)
           .set({ username: String(user.username).trim(), inviteCode: temporaryCodes.get(user.phone) })
           .where(eq(schema.users.phone, user.phone));
       }
       for (const user of users) {
         const username = String(user.username).trim();
-        await tx.update(schema.users)
-          .set({ inviteCode: username })
-          .where(eq(schema.users.phone, user.phone));
+        await tx.update(schema.users).set({ inviteCode: username }).where(eq(schema.users.phone, user.phone));
       }
     }
 
@@ -288,7 +282,9 @@ async function migrateUsernameInviteCodes(drizzleDb: any): Promise<void> {
   });
 
   if (migration.codeCount > 0 || migration.referralCount > 0) {
-    console.info(`[Database] Migrated ${migration.codeCount} invite code(s) and ${migration.referralCount} referral reference(s) to usernames.`);
+    console.info(
+      `[Database] Migrated ${migration.codeCount} invite code(s) and ${migration.referralCount} referral reference(s) to usernames.`
+    );
   }
 }
 
@@ -300,16 +296,19 @@ export async function seedDatabaseIfEmpty() {
   const drizzleDb = requireDatabase("initialize the account database");
   await migrateUsernameInviteCodes(drizzleDb);
   await ensureUsernameUniqueIndex();
-  await drizzleDb.insert(schema.siteConfig).values({
-    id: "main",
-    configJson: {}
-  }).onDuplicateKeyUpdate({ set: { id: "main" } });
+  await drizzleDb
+    .insert(schema.siteConfig)
+    .values({
+      id: "main",
+      configJson: {}
+    })
+    .onDuplicateKeyUpdate({ set: { id: "main" } });
 
   // Older releases wrote successful deposit rows but did not update the
   // account balance. Reconcile in SQL, not by loading every user and every
   // transaction into Node. The update is monotonic and therefore safe to run
   // on every restart.
-  const reconciliation = await drizzleDb.execute(sql`
+  const reconciliation = (await drizzleDb.execute(sql`
     UPDATE users u
     JOIN (
       SELECT user_id, SUM(amount) AS successful_deposits
@@ -318,10 +317,10 @@ export async function seedDatabaseIfEmpty() {
         AND UPPER(status) IN ('SUCCESSFUL', 'COMPLETED')
       GROUP BY user_id
     ) d ON d.user_id = u.phone
-    SET u.recharge_balance = u.recharge_balance + GREATEST(d.successful_deposits - u.total_deposits, 0),
+    SET u.points = u.points + GREATEST(d.successful_deposits - u.total_deposits, 0),
         u.total_deposits = GREATEST(d.successful_deposits, u.total_deposits)
     WHERE d.successful_deposits > u.total_deposits
-  `) as any;
+  `)) as any;
 
   // Historical successful rows have already been included in the monotonic
   // reconciliation above. Mark them settled so a later webhook cannot apply
@@ -337,10 +336,26 @@ export async function seedDatabaseIfEmpty() {
   const affected = Number(reconciliation?.[0]?.affectedRows || 0);
   if (affected > 0) console.warn(`[Database] Reconciled successful deposits for ${affected} account(s).`);
 
+  // Auto-create the profile picture for accounts that predate the avatar
+  // column. Only fills an empty (or old unavatar) value, so a user's own
+  // choice is never overwritten.
+  const avatars = (await drizzleDb.execute(sql`
+    UPDATE users
+    SET avatar_url = CONCAT(
+      'https://api.dicebear.com/11.x/gaze-3d/svg?animation=true&seed=',
+      LOWER(REPLACE(TRIM(COALESCE(NULLIF(username, ''), phone)), ' ', '-'))
+    )
+    WHERE avatar_url IS NULL OR avatar_url = '' OR avatar_url LIKE 'https://unavatar.io/%'
+  `)) as any;
+  const avatarAccounts = Number(avatars?.[0]?.affectedRows || 0);
+  if (avatarAccounts > 0) {
+    console.warn(`[Database] Created the default avatar for ${avatarAccounts} account(s).`);
+  }
+
   // Older completed withdrawals were recorded in the ledger but did not
   // update users.withdrawn_cash. Rebuild that summary from settled ledger
   // rows, using the net payout when the transaction metadata contains it.
-  const withdrawalReconciliation = await drizzleDb.execute(sql`
+  const withdrawalReconciliation = (await drizzleDb.execute(sql`
     UPDATE users u
     JOIN (
       SELECT user_id,
@@ -355,46 +370,48 @@ export async function seedDatabaseIfEmpty() {
     ) w ON w.user_id = u.phone
     SET u.withdrawn_cash = GREATEST(w.settled_withdrawals, u.withdrawn_cash)
     WHERE w.settled_withdrawals > u.withdrawn_cash
-  `) as any;
+  `)) as any;
   const withdrawalAffected = Number(withdrawalReconciliation?.[0]?.affectedRows || 0);
-  if (withdrawalAffected > 0) console.warn(`[Database] Reconciled settled withdrawals for ${withdrawalAffected} account(s).`);
+  if (withdrawalAffected > 0)
+    console.warn(`[Database] Reconciled settled withdrawals for ${withdrawalAffected} account(s).`);
 }
 
 export async function getUserProfile(phone: string): Promise<UserProfile | null> {
   const drizzleDb = requireDatabase("load your account");
   try {
-      const rows = await drizzleDb.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
-      if (rows.length > 0) {
-        const u = rows[0];
-        const user: UserProfile = {
-          phone: u.phone,
-          telegramId: (u as any).telegramId || null,
-          email: (u as any).email || null,
-          emailVerifiedAt: (u as any).emailVerifiedAt || null,
-          username: u.username,
-          countryCode: (u as any).countryCode || null,
-          password: u.password,
-          inviteCode: u.username,
-          referredByCode: u.referredByCode || "",
-          operator: u.operator || "MTN",
-          points: u.points,
-          rechargeBalance: u.rechargeBalance,
-          withdrawnCash: u.withdrawnCash,
-          totalDeposits: u.totalDeposits,
-          aiIncome: u.aiIncome,
-          invitesCount: u.invitesCount,
-          referralRewardsEarned: u.referralRewardsEarned,
-          claimedVipTasks: readJsonStringArray(u.claimedVipTasks),
-          claimedTierRewards: readJsonStringArray((u as any).claimedTierRewards),
-          locked: u.locked,
-          usdtAddress: u.usdtAddress || "",
-          lastCheckinDate: u.lastCheckinDate || "",
-          checkinStreak: u.checkinStreak,
-          redeemedGiftCodes: readJsonStringArray(u.redeemedGiftCodes),
-          createdAt: u.createdAt
-        };
-        return user;
-      }
+    const rows = await drizzleDb.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
+    if (rows.length > 0) {
+      const u = rows[0];
+      const user: UserProfile = {
+        phone: u.phone,
+        telegramId: (u as any).telegramId || null,
+        email: (u as any).email || null,
+        emailVerifiedAt: (u as any).emailVerifiedAt || null,
+        avatarUrl: (u as any).avatarUrl || "",
+        username: u.username,
+        countryCode: (u as any).countryCode || null,
+        password: u.password,
+        inviteCode: u.username,
+        referredByCode: u.referredByCode || "",
+        operator: u.operator || "MTN",
+        points: u.points,
+        withdrawnCash: u.withdrawnCash,
+        totalDeposits: u.totalDeposits,
+        aiIncome: u.aiIncome,
+        invitesCount: u.invitesCount,
+        referralRewardsEarned: u.referralRewardsEarned,
+        locked: u.locked,
+        usdtAddress: u.usdtAddress || "",
+        lastCheckinDate: u.lastCheckinDate || "",
+        checkinStreak: u.checkinStreak,
+        redeemedGiftCodes: readJsonStringArray(u.redeemedGiftCodes),
+        stakedTotal: Number((u as any).stakedTotal || 0),
+        winningsTotal: Number((u as any).winningsTotal || 0),
+        taxWithheldTotal: Number((u as any).taxWithheldTotal || 0),
+        createdAt: u.createdAt
+      };
+      return user;
+    }
   } catch (err) {
     throw databaseFailure("load your account", err);
   }
@@ -407,20 +424,34 @@ export async function getUserProfileByTelegramId(id: string): Promise<UserProfil
   return rows[0] ? getUserProfile(rows[0].phone) : null;
 }
 
-export async function linkTelegramAccount(phone: string, id: string): Promise<"linked" | "already_linked" | "conflict"> {
+export async function linkTelegramAccount(
+  phone: string,
+  id: string
+): Promise<"linked" | "already_linked" | "conflict"> {
   const drizzleDb = requireDatabase("link Telegram");
-  const current = await drizzleDb.select({ telegramId: schema.users.telegramId }).from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
+  const current = await drizzleDb
+    .select({ telegramId: schema.users.telegramId })
+    .from(schema.users)
+    .where(eq(schema.users.phone, phone))
+    .limit(1);
   if (!current[0]) return "conflict";
   if (current[0].telegramId === id) return "already_linked";
   if (current[0].telegramId) return "conflict";
   try {
-    await drizzleDb.update(schema.users).set({ telegramId: id }).where(and(eq(schema.users.phone, phone), isNull(schema.users.telegramId)));
+    await drizzleDb
+      .update(schema.users)
+      .set({ telegramId: id })
+      .where(and(eq(schema.users.phone, phone), isNull(schema.users.telegramId)));
   } catch (error) {
     const details = rootCause(error);
     if (details?.code === "ER_DUP_ENTRY" || details?.errno === 1062) return "conflict";
     throw databaseFailure("link Telegram", error);
   }
-  const linked = await drizzleDb.select({ telegramId: schema.users.telegramId }).from(schema.users).where(eq(schema.users.phone, phone)).limit(1);
+  const linked = await drizzleDb
+    .select({ telegramId: schema.users.telegramId })
+    .from(schema.users)
+    .where(eq(schema.users.phone, phone))
+    .limit(1);
   return linked[0]?.telegramId === id ? "linked" : "conflict";
 }
 
@@ -429,15 +460,17 @@ export async function registerUserProfile(data: any): Promise<any> {
   const drizzleDb = requireDatabase("create your account");
   const rawPassword = data.password || data.passwordHash || "";
   const password = rawPassword ? hashPassword(rawPassword) : "";
-  const username = String(data.username || "").trim().slice(0, 64) || "User_" + phone.slice(-4);
+  const username =
+    String(data.username || "")
+      .trim()
+      .slice(0, 64) || "User_" + phone.slice(-4);
   const referredByCode = String(data.referredByCode || data.inviteCode || "").trim();
 
   const config = await getSiteConfig();
   const grantRegistrationBonus = data.grantRegistrationBonus !== false;
-  const regBonus = grantRegistrationBonus
-    ? Number(config.registrationBonus ?? 0)
-    : 0;
-  const inviteBonusAmt = (config.inviteBonus !== undefined && config.inviteBonus !== null) ? Number(config.inviteBonus) : 0;
+  const regBonus = grantRegistrationBonus ? Number(config.registrationBonus ?? 0) : 0;
+  const inviteBonusAmt =
+    config.inviteBonus !== undefined && config.inviteBonus !== null ? Number(config.inviteBonus) : 0;
 
   const newUser: UserProfile = {
     phone,
@@ -445,6 +478,10 @@ export async function registerUserProfile(data: any): Promise<any> {
     // lookup is case-insensitive without depending on the column collation.
     email: typeof data.email === "string" && data.email.trim() ? data.email.trim().toLowerCase() : null,
     emailVerifiedAt: null,
+    avatarUrl:
+      typeof data.avatarUrl === "string" && data.avatarUrl.trim()
+        ? data.avatarUrl.trim().slice(0, 512)
+        : diceBearAvatarUrl("gaze-3d", String(data.username || data.email || data.phone || "")),
     // Optional Telegram binding (verified server-side from the OIDC id_token
     // before this call). NULL for phone-only registrations; the unique index
     // on telegram_id keeps one Telegram account to one user profile.
@@ -457,15 +494,12 @@ export async function registerUserProfile(data: any): Promise<any> {
     inviteCode: username,
     referredByCode,
     operator: data.operator || "MTN",
-    points: typeof data.points === "number" ? data.points : (regBonus > 0 ? regBonus : 0), // Registration bonus credited directly to withdrawable balance!
-    rechargeBalance: 0,
+    points: typeof data.points === "number" ? data.points : regBonus > 0 ? regBonus : 0, // The one balance: the registration bonus lands here.
     withdrawnCash: 0,
     totalDeposits: 0,
     aiIncome: 0,
     invitesCount: 0,
     referralRewardsEarned: 0,
-    claimedVipTasks: [],
-    claimedTierRewards: [],
     locked: false,
     usdtAddress: "",
     lastCheckinDate: "",
@@ -484,6 +518,7 @@ export async function registerUserProfile(data: any): Promise<any> {
       telegramId: newUser.telegramId || null,
       email: newUser.email || null,
       emailVerifiedAt: newUser.emailVerifiedAt || null,
+      avatarUrl: newUser.avatarUrl || "",
       username: newUser.username,
       countryCode: newUser.countryCode || null,
       password: newUser.password || "",
@@ -491,14 +526,11 @@ export async function registerUserProfile(data: any): Promise<any> {
       referredByCode: newUser.referredByCode,
       operator: newUser.operator,
       points: newUser.points,
-      rechargeBalance: newUser.rechargeBalance,
       withdrawnCash: newUser.withdrawnCash,
       totalDeposits: newUser.totalDeposits,
       aiIncome: newUser.aiIncome,
       invitesCount: newUser.invitesCount,
       referralRewardsEarned: newUser.referralRewardsEarned,
-      claimedVipTasks: newUser.claimedVipTasks,
-      claimedTierRewards: (newUser as any).claimedTierRewards || [],
       locked: newUser.locked,
       usdtAddress: newUser.usdtAddress,
       lastCheckinDate: newUser.lastCheckinDate,
@@ -509,7 +541,6 @@ export async function registerUserProfile(data: any): Promise<any> {
   } catch (err) {
     throw databaseFailure("create your account", err);
   }
-
 
   // If Registration Bonus configured, record transaction & alert notification for new user
   if (regBonus > 0) {
@@ -530,7 +561,7 @@ export async function registerUserProfile(data: any): Promise<any> {
     await createNotification(
       phone,
       "Welcome Registration Bonus!",
-      `🎉 Welcome to our platform! You received a registration bonus of UGX ${regBonus.toLocaleString()} credited directly to your withdrawable balance.`,
+      `🎉 Welcome to our platform! You received a registration bonus of UGX ${regBonus.toLocaleString()} credited directly to your balance.`,
       "register"
     );
   }
@@ -539,22 +570,25 @@ export async function registerUserProfile(data: any): Promise<any> {
   if (newUser.referredByCode) {
     const targetRefCode = newUser.referredByCode.toUpperCase();
     let referrer: UserProfile | null = null;
-    
+
     referrer = await getUserProfile(newUser.referredByCode);
     if (!referrer) {
       const drizzleDb = getDb();
       if (drizzleDb) {
-        const rows = await drizzleDb.select().from(schema.users)
-          .where(sql`upper(trim(${schema.users.inviteCode})) = ${targetRefCode}`).limit(1);
+        const rows = await drizzleDb
+          .select()
+          .from(schema.users)
+          .where(sql`upper(trim(${schema.users.inviteCode})) = ${targetRefCode}`)
+          .limit(1);
         if (rows[0]) referrer = await getUserProfile(rows[0].phone);
       }
     }
 
     if (referrer) {
       referrer.invitesCount = (referrer.invitesCount || 0) + 1;
-      
+
       if (inviteBonusAmt > 0) {
-        referrer.points = (referrer.points || 0) + inviteBonusAmt; // Base Invite Bonus to withdrawable balance!
+        referrer.points = (referrer.points || 0) + inviteBonusAmt; // Base Invite Bonus to balance!
         referrer.referralRewardsEarned = (referrer.referralRewardsEarned || 0) + inviteBonusAmt;
 
         // Record transaction for referrer
@@ -576,7 +610,7 @@ export async function registerUserProfile(data: any): Promise<any> {
         await createNotification(
           referrer.phone,
           "New Referral Signup Bonus!",
-          `🎉 User ${newUser.phone} registered using your invite code (${newUser.referredByCode})! Base Invite Bonus of UGX ${inviteBonusAmt.toLocaleString()} has been credited to your withdrawable balance!`,
+          `🎉 User ${newUser.phone} registered using your invite code (${newUser.referredByCode})! Base Invite Bonus of UGX ${inviteBonusAmt.toLocaleString()} has been credited to your balance!`,
           "rewards"
         );
       }
@@ -595,16 +629,16 @@ export async function registerUserProfile(data: any): Promise<any> {
 /**
  * Classify a login identifier.
  *
- * Login accepts a phone number only. Email exists so a user can be reached and
- * can reset a password, not as a second way in, so anything that is not a phone
- * number is rejected before it reaches the database. Keeping the shape check
- * explicit means a malformed value can never fall through to a broad LIKE or a
- * multi-column scan.
+ * Email is the account's login identifier; a phone number is still accepted so
+ * an account created before email existed can sign in. Anything with neither
+ * shape is rejected before it reaches the database, so a malformed value can
+ * never fall through to a broad LIKE or a multi-column scan.
  */
-export function classifyLoginIdentifier(identifier: string): "phone" | "unsupported" {
+export function classifyLoginIdentifier(identifier: string): "phone" | "email" | "unsupported" {
   const value = String(identifier || "").trim();
   if (!value) return "unsupported";
-  return /^\+?\d{9,14}$/.test(value) ? "phone" : "unsupported";
+  if (/^\+?\d{9,14}$/.test(value)) return "phone";
+  return /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(value) ? "email" : "unsupported";
 }
 
 /**
@@ -620,11 +654,14 @@ export function classifyLoginIdentifier(identifier: string): "phone" | "unsuppor
  * the address stored on the account.
  */
 export async function findUserByEmail(email: string): Promise<UserProfile | null> {
-  const normalized = String(email || "").trim().toLowerCase();
+  const normalized = String(email || "")
+    .trim()
+    .toLowerCase();
   if (!normalized) return null;
   const drizzleDb = requireDatabase("find your account by email");
   try {
-    const rows = await drizzleDb.select({ phone: schema.users.phone })
+    const rows = await drizzleDb
+      .select({ phone: schema.users.phone })
       .from(schema.users)
       .where(eq(schema.users.email, normalized))
       .limit(1);
@@ -641,10 +678,13 @@ export async function findUserByEmail(email: string): Promise<UserProfile | null
  * takes for an account created before email existed.
  */
 export async function markEmailVerified(phone: string, email: string): Promise<void> {
-  const normalized = String(email || "").trim().toLowerCase();
+  const normalized = String(email || "")
+    .trim()
+    .toLowerCase();
   const drizzleDb = requireDatabase("verify your email");
   try {
-    await drizzleDb.update(schema.users)
+    await drizzleDb
+      .update(schema.users)
       .set({ email: normalized, emailVerifiedAt: new Date().toISOString() })
       .where(eq(schema.users.phone, phone));
   } catch (err) {
@@ -661,7 +701,8 @@ export async function markEmailVerified(phone: string, email: string): Promise<v
 export async function setPasswordAfterReset(phone: string, newPassword: string): Promise<void> {
   const drizzleDb = requireDatabase("reset your password");
   try {
-    await drizzleDb.update(schema.users)
+    await drizzleDb
+      .update(schema.users)
       .set({ password: hashPassword(newPassword) })
       .where(eq(schema.users.phone, phone));
   } catch (err) {
@@ -685,7 +726,9 @@ export async function issueOtp(params: {
   expiresAt: string;
   requestIp?: string;
 }): Promise<void> {
-  const contact = String(params.contact || "").trim().toLowerCase();
+  const contact = String(params.contact || "")
+    .trim()
+    .toLowerCase();
   if (!contact || !params.codeHash) throw new Error("An OTP needs a contact and a code.");
 
   const drizzleDb = requireDatabase("issue a verification code");
@@ -694,12 +737,15 @@ export async function issueOtp(params: {
 
   try {
     await drizzleDb.transaction(async (tx: any) => {
-      await tx.delete(schema.userOtps)
-        .where(and(
-          eq(schema.userOtps.contact, contact),
-          eq(schema.userOtps.purpose, purpose),
-          isNull(schema.userOtps.consumedAt)
-        ));
+      await tx
+        .delete(schema.userOtps)
+        .where(
+          and(
+            eq(schema.userOtps.contact, contact),
+            eq(schema.userOtps.purpose, purpose),
+            isNull(schema.userOtps.consumedAt)
+          )
+        );
 
       await tx.insert(schema.userOtps).values({
         id: "otp_" + crypto.randomBytes(12).toString("hex"),
@@ -743,7 +789,9 @@ export async function verifyOtp(params: {
   purpose?: string;
   codeHash: string;
 }): Promise<OtpCheckResult> {
-  const contact = String(params.contact || "").trim().toLowerCase();
+  const contact = String(params.contact || "")
+    .trim()
+    .toLowerCase();
   const purpose = params.purpose || "password_reset";
   if (!contact || !params.codeHash) return { status: "no_code" };
 
@@ -751,13 +799,16 @@ export async function verifyOtp(params: {
 
   try {
     return await drizzleDb.transaction(async (tx: any) => {
-      const rows = await tx.select()
+      const rows = await tx
+        .select()
         .from(schema.userOtps)
-        .where(and(
-          eq(schema.userOtps.contact, contact),
-          eq(schema.userOtps.purpose, purpose),
-          isNull(schema.userOtps.consumedAt)
-        ))
+        .where(
+          and(
+            eq(schema.userOtps.contact, contact),
+            eq(schema.userOtps.purpose, purpose),
+            isNull(schema.userOtps.consumedAt)
+          )
+        )
         .orderBy(desc(schema.userOtps.createdAt))
         .limit(1)
         .for("update");
@@ -768,7 +819,8 @@ export async function verifyOtp(params: {
       const expiresAt = new Date(record.expiresAt).getTime();
       if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
         // Burn it so a code that arrived late cannot be replayed later.
-        await tx.update(schema.userOtps)
+        await tx
+          .update(schema.userOtps)
           .set({ consumedAt: new Date().toISOString() })
           .where(eq(schema.userOtps.id, record.id));
         return { status: "expired" } as OtpCheckResult;
@@ -783,13 +835,15 @@ export async function verifyOtp(params: {
       const matches = supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
 
       if (!matches) {
-        await tx.update(schema.userOtps)
+        await tx
+          .update(schema.userOtps)
           .set({ attempts: Number(record.attempts) + 1 })
           .where(eq(schema.userOtps.id, record.id));
         return { status: "mismatch" } as OtpCheckResult;
       }
 
-      const consumed = await tx.update(schema.userOtps)
+      const consumed = await tx
+        .update(schema.userOtps)
         .set({ consumedAt: new Date().toISOString() })
         .where(and(eq(schema.userOtps.id, record.id), isNull(schema.userOtps.consumedAt)));
 
@@ -813,12 +867,10 @@ export async function verifyOtp(params: {
 export async function countRecentOtpRequests(requestIp: string, sinceIso: string): Promise<number> {
   const drizzleDb = requireDatabase("count verification code requests");
   try {
-    const rows = await drizzleDb.select({ value: sql<number>`COUNT(*)` })
+    const rows = await drizzleDb
+      .select({ value: sql<number>`COUNT(*)` })
       .from(schema.userOtps)
-      .where(and(
-        eq(schema.userOtps.requestIp, requestIp),
-        sql`${schema.userOtps.createdAt} > ${sinceIso}`
-      ));
+      .where(and(eq(schema.userOtps.requestIp, requestIp), sql`${schema.userOtps.createdAt} > ${sinceIso}`));
     return Number(rows[0]?.value || 0);
   } catch (err) {
     // A count failure must not block a legitimate user; degrade to 0 and let
@@ -832,10 +884,10 @@ export async function loginUser(identifier: string, pass: string): Promise<UserP
   const value = String(identifier || "").trim();
   if (!value) return null;
 
-  // Phone-only by product decision.
-  if (classifyLoginIdentifier(value) !== "phone") return null;
+  const kind = classifyLoginIdentifier(value);
+  if (kind === "unsupported") return null;
 
-  const user = await getUserProfile(value);
+  const user = kind === "email" ? await findUserByEmail(value) : await getUserProfile(value);
   if (!user) return null;
   const { ok, needsRehash } = verifyPassword(user.password || "", pass);
   if (!ok) return null;
@@ -846,7 +898,10 @@ export async function loginUser(identifier: string, pass: string): Promise<UserP
     try {
       const drizzleDb = getDb();
       if (drizzleDb) {
-        await drizzleDb.update(schema.users).set({ password: hashPassword(pass) }).where(eq(schema.users.phone, value));
+        await drizzleDb
+          .update(schema.users)
+          .set({ password: hashPassword(pass) })
+          .where(eq(schema.users.phone, user.phone));
       }
     } catch (err) {
       console.warn("[Database] transparent password rehash failed for", value);
@@ -887,14 +942,11 @@ export async function updateUserProfile(
     referredByCode: "",
     operator: "MTN",
     points: 0,
-    rechargeBalance: 0,
     withdrawnCash: 0,
     totalDeposits: 0,
     aiIncome: 0,
     invitesCount: 0,
     referralRewardsEarned: 0,
-    claimedVipTasks: [],
-    claimedTierRewards: [],
     locked: false,
     usdtAddress: "",
     lastCheckinDate: "",
@@ -915,485 +967,55 @@ export async function updateUserProfile(
     (updates as any).email = requested;
   }
 
+  // The avatar is a saved URL. Blank clears it and the UI falls back to
+  // initials; account settings lets the user pick a DiceBear style instead.
+  if ((updates as any).avatarUrl !== undefined) {
+    const requested = String((updates as any).avatarUrl || "")
+      .trim()
+      .slice(0, 512);
+    if (requested && !/^(https?:\/\/|\/)/i.test(requested)) {
+      throw new Error("Enter an image URL that starts with http(s)://");
+    }
+    (updates as any).avatarUrl = requested;
+  }
+
   const updated: UserProfile = { ...existing, ...updates };
   if (updates.username !== undefined && updates.username !== existing.username) {
     throw new Error("Your username is permanent because it is also your invite code.");
   }
   const drizzleDb = requireDatabase("save your account changes");
   try {
-      await drizzleDb.update(schema.users).set({
+    await drizzleDb
+      .update(schema.users)
+      .set({
         username: updated.username,
         password: updated.password || "",
         // Only the verified path writes these, so a profile save can never
         // smuggle in an unverified address and present it as usable.
         ...((updated as any).email !== undefined ? { email: (updated as any).email } : {}),
-        ...((updated as any).emailVerifiedAt !== undefined ? { emailVerifiedAt: (updated as any).emailVerifiedAt } : {}),
+        ...((updated as any).emailVerifiedAt !== undefined
+          ? { emailVerifiedAt: (updated as any).emailVerifiedAt }
+          : {}),
+        avatarUrl: updated.avatarUrl || "",
         operator: updated.operator,
         points: updated.points,
-        rechargeBalance: updated.rechargeBalance,
         withdrawnCash: updated.withdrawnCash,
         totalDeposits: updated.totalDeposits,
         aiIncome: updated.aiIncome,
         invitesCount: updated.invitesCount,
         referralRewardsEarned: updated.referralRewardsEarned,
-        claimedVipTasks: updated.claimedVipTasks,
-        claimedTierRewards: (updated as any).claimedTierRewards || [],
         locked: updated.locked,
         usdtAddress: updated.usdtAddress,
         lastCheckinDate: updated.lastCheckinDate,
         checkinStreak: updated.checkinStreak,
         redeemedGiftCodes: updated.redeemedGiftCodes
-      }).where(eq(schema.users.phone, phone));
+      })
+      .where(eq(schema.users.phone, phone));
   } catch (err) {
     throw databaseFailure("save your account changes", err);
   }
 
   return updated;
-}
-
-export async function getSubscriptionItems(): Promise<SubscriptionItem[]> {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      const rows = await drizzleDb.select().from(schema.catalogProducts);
-      if (rows.length > 0) {
-        return rows.map(r => ({
-          id: r.id,
-          name: r.name,
-          image: r.image,
-          imageUrl: r.imageUrl || r.image,
-          amount: r.amount,
-          duration: r.duration,
-          dailyYield: r.dailyYield,
-          category: r.category as any,
-          inviteBonusPercent: r.inviteBonusPercent,
-          outOfStock: r.outOfStock,
-          disabled: r.disabled
-        }));
-      }
-    } catch (err) {
-      console.warn("[Database] getSubscriptionItems error:", err);
-    }
-  }
-  return [];
-}
-
-export async function subscribeToItem(phone: string, itemId: string): Promise<SubscribedNode> {
-  const user = await getUserProfile(phone);
-  if (!user) throw new Error("User not found");
-
-  const catalog = await getSubscriptionItems();
-  const item = catalog.find(c => c.id === itemId);
-  if (!item) throw new Error("Subscription package not found");
-
-  if ((user.rechargeBalance || 0) < item.amount) {
-    throw new Error("Insufficient Trading capital. Please deposit funds first.");
-  }
-
-  // Deduct rental cost from Trading capital
-  user.rechargeBalance = (user.rechargeBalance || 0) - item.amount;
-  
-  // IMMEDIATELY auto-credit 1st day daily yield to withdrawable balance (points)!
-  const immediateYield = item.dailyYield || 0;
-  user.points = (user.points || 0) + immediateYield;
-  user.aiIncome = (user.aiIncome || 0) + immediateYield;
-
-  await updateUserProfile(phone, {
-    rechargeBalance: user.rechargeBalance,
-    points: user.points,
-    aiIncome: user.aiIncome
-  });
-
-  const now = new Date();
-  const endDate = new Date(now.getTime() + item.duration * 24 * 60 * 60 * 1000);
-
-  const node: SubscribedNode = {
-    id: "sub_" + crypto.randomBytes(8).toString("hex"),
-    userId: phone,
-    itemId: item.id,
-    itemName: item.name,
-    // Store a renderable image URL on the node. `item.image` is historically
-    // a Tailwind gradient key (not a URL) — claims copy sub.image into the
-    // ledger, so a gradient here poisons every future daily_yield row.
-    image: item.imageUrl || item.image,
-    amount: item.amount,
-    duration: item.duration,
-    dailyYield: item.dailyYield,
-    startDate: now.toISOString(),
-    endDate: endDate.toISOString(),
-    lastClaimedDate: getPlatformDateKey(now),
-    totalEarned: immediateYield,
-    status: "active"
-  };
-
-
-  // Record node activation rental transaction
-  await saveTransaction({
-    id: createTransactionId("RNT", now),
-    userId: phone,
-    type: "product_activation",
-    amount: item.amount,
-    currency: "UGX",
-    status: "SUCCESSFUL",
-    paymentMethod: "RECHARGE_BALANCE",
-    phone: phone,
-    itemId: item.id,
-    mode: "auto",
-    metadata: { sourceItemId: item.id, sourceItemName: item.name },
-    timestamp: now.toISOString()
-  });
-
-  // Record immediate initial yield payout transaction
-  if (immediateYield > 0) {
-    await saveTransaction({
-      id: "yield_init_" + crypto.randomBytes(8).toString("hex"),
-      userId: phone,
-      type: "daily_yield",
-      amount: immediateYield,
-      currency: "UGX",
-      status: "SUCCESSFUL",
-      paymentMethod: "DAY_1_IMMEDIATE_YIELD",
-      phone: phone,
-      itemId: item.id,
-      mode: "auto",
-      metadata: { sourceItemId: item.id, sourceItemName: item.name, sourceItemImage: item.imageUrl || item.image },
-      timestamp: now.toISOString()
-    });
-  }
-
-  // Create alert/notification for renting the product!
-  await createNotification(
-    phone,
-  "New bot activated",
-    `${item.name} is active. Day 1 returns of UGX ${immediateYield.toLocaleString()} were credited to your withdrawable balance.`,
-    "rewards",
-    undefined,
-    { eventType: "product_activation", sourceItemId: item.id, sourceItemName: item.name, sourceItemImage: item.imageUrl || "" }
-  );
-
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      await drizzleDb.insert(schema.subscribedNodes).values({
-        id: node.id,
-        userId: node.userId,
-        itemId: node.itemId,
-        itemName: node.itemName,
-        image: node.image,
-        amount: node.amount,
-        duration: node.duration,
-        dailyYield: node.dailyYield,
-        startDate: node.startDate,
-        endDate: node.endDate,
-        lastClaimedDate: node.lastClaimedDate,
-        totalEarned: node.totalEarned,
-        status: node.status
-      });
-    } catch (err) {
-      console.warn("[Database] subscribeToItem error:", err);
-    }
-  }
-
-  if (user.referredByCode) {
-    // Referral earnings use the four commission levels configured in Site
-    // Config. Keeping this calculation in the same path as the VIP board
-    // prevents product-level defaults from making progress disagree with the
-    // bonus a user actually earns.
-    await distributeReferralBonus(user.referredByCode, item.amount, undefined, {
-      sourceUserPhone: user.phone,
-      sourceItemId: item.id,
-      sourceItemName: item.name
-    });
-  }
-
-  await sendChatMessage({
-    roomId: "shared",
-    sender: "system",
-    senderName: "SYSTEM BROADCAST",
-    text: `User ${phone.slice(0, 4)}*** rented "${item.name}"!`
-  });
-
-  return node;
-}
-
-export async function distributeReferralBonus(
-  referrerCodeOrPhone: string,
-  amountOrItemId?: any,
-  percent?: number,
-  context?: { sourceUserPhone?: string; sourceItemId?: string; sourceItemName?: string }
-) {
-  const siteConfig = await getSiteConfig();
-  const commissionPcts = [
-    percent !== undefined ? Number(percent) : Number(siteConfig.level1InviteIncomePct ?? 15),
-    Number(siteConfig.level2InviteIncomePct ?? 5),
-    Number(siteConfig.level3InviteIncomePct ?? 0),
-    Number(siteConfig.level4InviteIncomePct ?? 0)
-  ];
-
-  if (typeof amountOrItemId !== "number") return;
-
-  const drizzleDb = getDb();
-  if (!drizzleDb) return;
-  const allUsers = await drizzleDb.select().from(schema.users);
-  const byReference = new Map<string, typeof allUsers[number]>();
-  for (const candidate of allUsers) {
-    byReference.set(candidate.phone.trim().toUpperCase(), candidate);
-    if (candidate.inviteCode) byReference.set(candidate.inviteCode.trim().toUpperCase(), candidate);
-  }
-
-  let current = byReference.get(String(referrerCodeOrPhone).trim().toUpperCase());
-  for (let level = 0; level < 4 && current; level += 1) {
-    const commissionPct = commissionPcts[level];
-    if (commissionPct > 0) {
-      const bonus = (Number(amountOrItemId) * commissionPct) / 100;
-      await drizzleDb.update(schema.users).set({
-        points: sql`${schema.users.points} + ${bonus}`,
-        referralRewardsEarned: sql`${schema.users.referralRewardsEarned} + ${bonus}`
-      }).where(eq(schema.users.phone, current.phone));
-
-      const referralLevel = level + 1;
-      const sourceUserPhone = context?.sourceUserPhone || "";
-      await saveTransaction({
-        id: "ref_income_" + crypto.randomBytes(8).toString("hex"),
-        userId: current.phone,
-        type: "referral_level_income",
-        amount: bonus,
-        currency: "UGX",
-        status: "SUCCESSFUL",
-        paymentMethod: `LEVEL_${referralLevel}_REFERRAL_BONUS`,
-        phone: current.phone,
-        itemId: context?.sourceItemId || sourceUserPhone,
-        mode: "auto",
-        metadata: {
-          kind: "product_purchase",
-          level: referralLevel,
-          commissionPct,
-          sourceUserPhone,
-          sourceItemId: context?.sourceItemId || "",
-          sourceItemName: context?.sourceItemName || "",
-          sourceAmount: Number(amountOrItemId)
-        },
-        timestamp: new Date().toISOString()
-      });
-
-      await createNotification(
-        current.phone,
-        `Level ${level} Referral Bonus`,
-        `🎉 User ${sourceUserPhone || "your referral"} activated "${context?.sourceItemName || "a server machine"}". You earned UGX ${bonus.toLocaleString()} (${commissionPct}% Level ${referralLevel} referral income).`,
-        "rewards"
-      );
-    }
-    current = current.referredByCode ? byReference.get(current.referredByCode.trim().toUpperCase()) : undefined;
-  }
-}
-
-export async function getUserSubscriptions(phone: string): Promise<SubscribedNode[]> {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      const rows = await drizzleDb.select().from(schema.subscribedNodes).where(eq(schema.subscribedNodes.userId, phone));
-      if (rows.length > 0) {
-        return rows.map(r => ({
-          id: r.id,
-          userId: r.userId,
-          itemId: r.itemId,
-          itemName: r.itemName,
-          image: r.image,
-          amount: r.amount,
-          duration: r.duration,
-          dailyYield: r.dailyYield,
-          startDate: r.startDate,
-          endDate: r.endDate,
-          lastClaimedDate: r.lastClaimedDate,
-          totalEarned: r.totalEarned,
-          status: r.status as any
-        }));
-      }
-    } catch (err) {
-      console.warn("[Database] getUserSubscriptions error:", err);
-    }
-  }
-  return [];
-}
-
-// ================= COLLECTIBLES (virtual, off-chain) =================
-// Autocredit runs till the cycle is done; the finished run is minted with
-// claimedAt NULL, and the "Claim collectible" tap completes ownership.
-
-function collectibleIdFor(subscriptionId: string): string {
-  return `clm_${String(subscriptionId).replace(/^sub_/, "").slice(0, 56)}`;
-}
-
-function toPublicCollectible(r: any): Collectible {
-  return {
-    id: String(r.id),
-    userId: String(r.userId),
-    subscriptionId: String(r.subscriptionId),
-    itemId: String(r.itemId),
-    itemName: String(r.itemName),
-    image: String(r.image || ""),
-    amount: Number(r.amount || 0),
-    duration: Number(r.duration || 0),
-    totalEarned: Number(r.totalEarned || 0),
-    completedAt: String(r.completedAt || ""),
-    serial: Number(r.serial || 0),
-    rarity: normalizeRarity(r.rarity),
-    claimedAt: r.claimedAt ? String(r.claimedAt) : null,
-  };
-}
-
-async function resolveCollectibleImage(sub: any): Promise<string> {
-  try {
-    const drizzleDb = getDb();
-    if (drizzleDb) {
-      const rows = await drizzleDb.select().from(schema.catalogProducts)
-        .where(eq(schema.catalogProducts.id, sub.itemId))
-        .limit(1);
-      const catalogImage = String((rows[0] as any)?.imageUrl || (rows[0] as any)?.image || "");
-      if (isUrlLikeImage(catalogImage)) return catalogImage;
-    }
-  } catch {
-    // fall through to the snapshot image
-  }
-  return isUrlLikeImage(sub.image) ? String(sub.image) : "";
-}
-
-function rarityForNode(catalog: SubscriptionItem[], itemId: string): CollectibleRarity {
-  const hit = catalog.find((c) => c.id === itemId);
-  if (!hit) return "common";
-  try {
-    return rarityForItem(
-      { id: hit.id, category: hit.category, amount: hit.amount },
-      catalog.map((c) => ({ id: c.id, category: c.category, amount: c.amount }))
-    );
-  } catch {
-    return "common";
-  }
-}
-
-/** Idempotently flips a finished node to expired and mints its collectible. */
-export async function markNodeExpiredAndMint(sub: any): Promise<Collectible | null> {
-  const drizzleDb = getDb();
-  if (!drizzleDb || !sub?.id) return null;
-  const now = new Date().toISOString();
-  try {
-    await drizzleDb.update(schema.subscribedNodes)
-      .set({ status: "expired" })
-      .where(eq(schema.subscribedNodes.id, sub.id));
-  } catch (err) {
-    console.warn("[Collectibles] status flip failed:", err);
-  }
-  try {
-    const existing = await drizzleDb.select().from(schema.collectibles)
-      .where(eq(schema.collectibles.subscriptionId, sub.id))
-      .limit(1);
-    if ((existing as any[])[0]) return toPublicCollectible((existing as any[])[0]);
-    const countResult: any = await drizzleDb.execute(
-      sql`SELECT COALESCE(COUNT(*), 0) AS n FROM collectibles WHERE item_id = ${sub.itemId}`
-    );
-    const countRows = Array.isArray(countResult?.[0]) ? countResult[0] : [];
-    const serial = Number(countRows?.[0]?.n || 0) + 1;
-    let rarity: CollectibleRarity = "common";
-    try {
-      rarity = rarityForNode(await getSubscriptionItems(), sub.itemId);
-    } catch {
-      // keep common
-    }
-    const row = {
-      id: collectibleIdFor(sub.id),
-      userId: sub.userId,
-      subscriptionId: sub.id,
-      itemId: sub.itemId,
-      itemName: sub.itemName,
-      image: await resolveCollectibleImage(sub),
-      amount: Number(sub.amount || 0),
-      duration: Number(sub.duration || 0),
-      totalEarned: Number(sub.totalEarned || 0),
-      completedAt: now,
-      serial,
-      rarity,
-      claimedAt: null,
-    };
-    try {
-      await drizzleDb.insert(schema.collectibles).values(row as any);
-    } catch (err: any) {
-      // A concurrent mint won the race — return the winner.
-      const again = await drizzleDb.select().from(schema.collectibles)
-        .where(eq(schema.collectibles.subscriptionId, sub.id))
-        .limit(1);
-      if ((again as any[])[0]) return toPublicCollectible((again as any[])[0]);
-      throw err;
-    }
-    return toPublicCollectible(row);
-  } catch (err) {
-    console.warn("[Collectibles] mint failed:", err);
-    return null;
-  }
-}
-
-export async function getUserCollectibles(phone: string): Promise<Collectible[]> {
-  const drizzleDb = getDb();
-  if (!drizzleDb) return [];
-  // Lazy backfill: every finished node owns a collectible row, even ones
-  // that expired before this feature shipped.
-  try {
-    const nodes = await drizzleDb.select().from(schema.subscribedNodes)
-      .where(eq(schema.subscribedNodes.userId, phone));
-    const today = getPlatformDateKey();
-    for (const node of nodes as any[]) {
-      const activation = getPlatformDateKey(new Date(node.startDate));
-      const finalEarn = addPlatformDays(activation, Math.max(0, Number(node.duration || 1) - 1));
-      const finished = String(node.status).toLowerCase() !== "active" || today > finalEarn;
-      if (!finished) continue;
-      const existing = await drizzleDb.select().from(schema.collectibles)
-        .where(eq(schema.collectibles.subscriptionId, node.id))
-        .limit(1);
-      if ((existing as any[]).length === 0) await markNodeExpiredAndMint(node);
-    }
-  } catch (err) {
-    console.warn("[Collectibles] backfill failed:", err);
-  }
-  try {
-    const rows = await drizzleDb.select().from(schema.collectibles)
-      .where(eq(schema.collectibles.userId, phone));
-    return (rows as any[]).map(toPublicCollectible).sort((a, b) => (b.serial || 0) - (a.serial || 0));
-  } catch (err) {
-    console.warn("[Collectibles] read failed:", err);
-    return [];
-  }
-}
-
-export async function claimCollectible(phone: string, subscriptionId: string): Promise<{ success: boolean; collectible: Collectible }> {
-  const drizzleDb = requireDatabase("claim the collectible");
-  const rows = await drizzleDb.select().from(schema.subscribedNodes)
-    .where(and(
-      eq(schema.subscribedNodes.id, subscriptionId),
-      eq(schema.subscribedNodes.userId, phone)
-    ))
-    .limit(1);
-  const node: any = (rows as any[])[0];
-  if (!node) throw new Error("Run not found.");
-  const today = getPlatformDateKey();
-  const activation = getPlatformDateKey(new Date(node.startDate));
-  const finalEarn = addPlatformDays(activation, Math.max(0, Number(node.duration || 1) - 1));
-  const finished = String(node.status).toLowerCase() !== "active" || today > finalEarn;
-  if (!finished) throw new Error("This run is still active. Collectibles unlock when the cycle ends.");
-  let collectible = await markNodeExpiredAndMint(node);
-  if (!collectible) throw new Error("Could not prepare your collectible. Please try again.");
-  if (!collectible.claimedAt) {
-    const now = new Date().toISOString();
-    await drizzleDb.update(schema.collectibles)
-      .set({ claimedAt: now })
-      .where(eq(schema.collectibles.subscriptionId, subscriptionId));
-    collectible = { ...collectible, claimedAt: now };
-    await createNotification(
-      phone,
-      "Collectible claimed",
-      `Your "${node.itemName}" collectible #${String(collectible.serial).padStart(3, "0")} is now permanently yours.`,
-      "rewards"
-    );
-  }
-  return { success: true, collectible };
 }
 
 /**
@@ -1412,18 +1034,20 @@ export async function getCheckinHistory(phone: string): Promise<{ days: string[]
       const rows: any[] = await drizzleDb
         .select({ timestamp: schema.transactions.timestamp, amount: schema.transactions.amount })
         .from(schema.transactions)
-        .where(and(
-          eq(schema.transactions.userId, phone),
-          eq(schema.transactions.type, 'daily_checkin_bonus'),
-          inArray(schema.transactions.status, ['SUCCESSFUL', 'COMPLETED', 'successful', 'completed'])
-        ));
+        .where(
+          and(
+            eq(schema.transactions.userId, phone),
+            eq(schema.transactions.type, "daily_checkin_bonus"),
+            inArray(schema.transactions.status, ["SUCCESSFUL", "COMPLETED", "successful", "completed"])
+          )
+        );
       for (const tx of rows) {
         const key = getPlatformDateKey(new Date(new Date(tx.timestamp).getTime()));
         days.push(key);
         ledger[key] = (ledger[key] || 0) + (Number(tx.amount) || 0);
       }
     } catch (err) {
-      console.warn('[Database] getCheckinHistory error:', err);
+      console.warn("[Database] getCheckinHistory error:", err);
     }
   }
   return { days, ledger };
@@ -1448,138 +1072,6 @@ export async function getUserTransactions(phone: string): Promise<any[]> {
       const tB = new Date(b.timestamp || b.createdAt || b.date || 0).getTime();
       return tB - tA; // Newest first
     });
-}
-
-/**
- * Browsers can only render URL-like image sources. Catalog `image` values
- * are historically Tailwind gradient keys (e.g. "from-blue-600 ..."), so
- * anything written into transaction metadata must pass this check first.
- */
-function isUrlLikeImage(value: unknown): boolean {
-  const v = String(value || "").trim().toLowerCase();
-  return v.startsWith("http://") || v.startsWith("https://") || v.startsWith("data:") || v.startsWith("/") || v.startsWith("blob:");
-}
-
-export async function claimDailyReward(arg1: string, arg2: string): Promise<{ success: boolean; reward: number }> {
-  let subId = arg1;
-  let phone = arg2;
-  if (!arg1.startsWith("sub_") && arg2.startsWith("sub_")) {
-    phone = arg1;
-    subId = arg2;
-  }
-
-  const drizzleDb = requireDatabase("credit the daily product yield");
-  const today = getPlatformDateKey();
-  let reward = 0;
-  let userId = phone;
-  let itemName = "your product";
-
-  // A node past its final earn date is finished: the in-transaction status
-  // flip below is rolled back by the throw, so the flip + collectible mint
-  // are applied idempotently outside the transaction instead.
-  let finishedNode: any = null;
-  try {
-  await drizzleDb.transaction(async (tx) => {
-    // Lock the node before checking its date. This makes a cron run and a
-    // user-triggered retry mutually exclusive, so the same node cannot pay
-    // twice for one platform day.
-    const nodeRows = await tx.select().from(schema.subscribedNodes)
-      .where(and(
-        eq(schema.subscribedNodes.id, subId),
-        eq(schema.subscribedNodes.userId, phone)
-      ))
-      .limit(1)
-      .for("update");
-    const sub = nodeRows[0];
-    if (!sub) throw new Error("Subscription node not found");
-    if (String(sub.status).toLowerCase() !== "active") {
-      throw new Error("This product is no longer active.");
-    }
-    // Duration is counted in platform calendar days, including the immediate
-    // Day 1 yield paid at activation. This prevents a product activated late
-    // at night from receiving an extra yield after its stated duration.
-    const activationDate = getPlatformDateKey(new Date(sub.startDate));
-    const finalEarnDate = addPlatformDays(activationDate, Math.max(0, Number(sub.duration || 1) - 1));
-    if (today > finalEarnDate) {
-      finishedNode = sub;
-      throw new Error("This product subscription has expired.");
-    }
-    if (sub.lastClaimedDate === today) {
-      throw new Error("Daily yield already collected today.");
-    }
-
-    const userRows = await tx.select().from(schema.users)
-      .where(eq(schema.users.phone, phone))
-      .limit(1)
-      .for("update");
-    const user = userRows[0];
-    if (!user) throw new Error("User not found");
-
-    reward = Number(sub.dailyYield || 0);
-    userId = user.phone;
-    itemName = sub.itemName || itemName;
-    const transactionId = `yield_${crypto.createHash("sha256").update(`${sub.id}:${today}`).digest("hex").slice(0, 56)}`;
-    const creditedAt = new Date().toISOString();
-
-    await tx.update(schema.users).set({
-      points: sql`${schema.users.points} + ${reward}`,
-      aiIncome: sql`${schema.users.aiIncome} + ${reward}`
-    }).where(eq(schema.users.phone, user.phone));
-
-    await tx.update(schema.subscribedNodes).set({
-      lastClaimedDate: today,
-      totalEarned: sql`${schema.subscribedNodes.totalEarned} + ${reward}`
-    }).where(eq(schema.subscribedNodes.id, sub.id));
-
-    // Resolve a renderable image for the ledger row. sub.image historically
-    // holds a Tailwind gradient key, so prefer the live catalog imageUrl and
-    // only fall back to sub.image when it is URL-like. Never store a gradient.
-    let claimImage = "";
-    try {
-      const catalogRows = await tx.select().from(schema.catalogProducts)
-        .where(eq(schema.catalogProducts.id, sub.itemId))
-        .limit(1);
-      const catalogImage = String(catalogRows[0]?.imageUrl || catalogRows[0]?.image || "");
-      if (isUrlLikeImage(catalogImage)) claimImage = catalogImage;
-      else if (isUrlLikeImage(sub.image)) claimImage = String(sub.image);
-    } catch {
-      if (isUrlLikeImage(sub.image)) claimImage = String(sub.image);
-    }
-
-    await tx.insert(schema.transactions).values({
-      id: transactionId,
-      userId: user.phone,
-      type: "daily_yield",
-      amount: reward,
-      currency: "UGX",
-      status: "SUCCESSFUL",
-      paymentMethod: "DAILY_PRODUCT_YIELD",
-      phone: user.phone,
-      itemId: sub.itemId,
-      mode: "auto",
-      metadata: { platformDate: today, subscriptionId: sub.id, sourceItemId: sub.itemId, sourceItemName: itemName, sourceItemImage: claimImage },
-      timestamp: creditedAt
-    });
-  });
-  } catch (error: any) {
-    if (finishedNode) {
-      await markNodeExpiredAndMint(finishedNode).catch((err) => console.warn("[Collectibles] expiry mint failed:", err));
-    }
-    throw error;
-  }
-
-  if (reward > 0) {
-    await createNotification(
-      userId,
-      `${itemName} Returns Credited`,
-      `UGX ${reward.toLocaleString()} in returns from ${itemName} was credited to your withdrawable balance for ${today}.`,
-      "daily accumulation",
-      reward,
-      { eventType: "daily_yield", sourceItemId: sub.itemId, sourceItemName: itemName, sourceItemImage: claimImage }
-    );
-  }
-
-  return { success: true, reward };
 }
 
 export function getConfiguredWithdrawMode(config: SiteConfig): "automatic" | "manual" {
@@ -1623,7 +1115,15 @@ function usdtLabel(ugxAmount: number, usdtRate?: number): string {
   return `≈ $${(Number(ugxAmount) / rate).toFixed(2)} USDT`;
 }
 
-export async function requestCashout(phone: string, amount: number, paymentMethodOrTransId?: string, mode?: string, withdrawPhone?: string, operator?: string, extraMetadata?: any): Promise<any> {
+export async function requestCashout(
+  phone: string,
+  amount: number,
+  paymentMethodOrTransId?: string,
+  mode?: string,
+  withdrawPhone?: string,
+  operator?: string,
+  extraMetadata?: any
+): Promise<any> {
   const siteConfig = await getSiteConfig();
   const minimumWithdrawal = getMinimumWithdrawalAmount(siteConfig);
   const maximumWithdrawal = getMaximumWithdrawalAmount(siteConfig);
@@ -1633,16 +1133,14 @@ export async function requestCashout(phone: string, amount: number, paymentMetho
   if (maximumWithdrawal > 0 && amount > maximumWithdrawal) {
     throw new Error(`Maximum withdrawal is UGX ${maximumWithdrawal.toLocaleString()}.`);
   }
-  const currentWithdrawMode = mode === "automatic" || mode === "manual"
-    ? mode
-    : getConfiguredWithdrawMode(siteConfig);
+  const currentWithdrawMode = mode === "automatic" || mode === "manual" ? mode : getConfiguredWithdrawMode(siteConfig);
   const withdrawFeePercent = Number(siteConfig.withdrawFee ?? 0);
-  const feeAmount = extraMetadata?.feeAmount !== undefined
-    ? Number(extraMetadata.feeAmount)
-    : Math.max(0, Math.floor(amount * (withdrawFeePercent / 100)));
-  const payoutAmount = extraMetadata?.payoutAmount !== undefined
-    ? Number(extraMetadata.payoutAmount)
-    : Math.max(0, amount - feeAmount);
+  const feeAmount =
+    extraMetadata?.feeAmount !== undefined
+      ? Number(extraMetadata.feeAmount)
+      : Math.max(0, Math.floor(amount * (withdrawFeePercent / 100)));
+  const payoutAmount =
+    extraMetadata?.payoutAmount !== undefined ? Number(extraMetadata.payoutAmount) : Math.max(0, amount - feeAmount);
   const txId = paymentMethodOrTransId || createTransactionId("WDR");
   const timestamp = new Date().toISOString();
   const paymentMethod = operator || "MTN";
@@ -1658,17 +1156,15 @@ export async function requestCashout(phone: string, amount: number, paymentMetho
   // Reserve points and create the pending transaction atomically. This keeps
   // the wallet and transaction ledger consistent under retries/concurrency.
   await drizzleDb.transaction(async (tx) => {
-    const rows = await tx.select().from(schema.users)
-      .where(eq(schema.users.phone, phone))
-      .limit(1)
-      .for("update");
+    const rows = await tx.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1).for("update");
     const user = rows[0];
     if (!user) throw new Error("User not found");
     if (Number(user.points || 0) < amount) {
-      throw new Error(`Insufficient withdrawable balance. Available: UGX ${Number(user.points || 0).toLocaleString()}.`);
+      throw new Error(`Insufficient balance. Available: UGX ${Number(user.points || 0).toLocaleString()}.`);
     }
 
-    await tx.update(schema.users)
+    await tx
+      .update(schema.users)
       .set({ points: sql`${schema.users.points} - ${amount}` })
       .where(eq(schema.users.phone, phone));
 
@@ -1681,7 +1177,7 @@ export async function requestCashout(phone: string, amount: number, paymentMetho
       status: "PENDING",
       paymentMethod,
       phone: withdrawPhone || phone,
-      usdtAddress: operator === "USDT" ? (withdrawPhone || "") : "",
+      usdtAddress: operator === "USDT" ? withdrawPhone || "" : "",
       operator: operator || "",
       mode: currentWithdrawMode,
       metadata,
@@ -1719,7 +1215,7 @@ export async function requestCashout(phone: string, amount: number, paymentMetho
     status: "PENDING",
     paymentMethod,
     phone: withdrawPhone || phone,
-    usdtAddress: operator === "USDT" ? (withdrawPhone || "") : "",
+    usdtAddress: operator === "USDT" ? withdrawPhone || "" : "",
     operator: operator || "",
     mode: currentWithdrawMode,
     metadata,
@@ -1731,37 +1227,31 @@ export async function requestCashout(phone: string, amount: number, paymentMetho
 export async function getReferreeStatsList(phoneOrCode: string): Promise<ReferralStat[]> {
   const drizzleDb = getDb();
   if (!drizzleDb) return [];
-  
+
   const userRows = await drizzleDb.select().from(schema.users).where(eq(schema.users.phone, phoneOrCode));
   if (userRows.length === 0) {
     const userRowsCode = await drizzleDb.select().from(schema.users).where(eq(schema.users.inviteCode, phoneOrCode));
     if (userRowsCode.length === 0) return [];
     phoneOrCode = userRowsCode[0].phone;
   }
-  
+
   const user = (await drizzleDb.select().from(schema.users).where(eq(schema.users.phone, phoneOrCode)))[0];
-  const referralConfig = await getSiteConfig().catch(() => ({} as SiteConfig));
-  const milestoneTierOrder: string[] = [];
-  for (const task of Array.isArray(referralConfig.vipTasks) ? referralConfig.vipTasks : []) {
-    if (!task || task.active === false) continue;
-    const tierName = String(task.category || "Milestone").trim() || "Milestone";
-    if (!milestoneTierOrder.includes(tierName)) milestoneTierOrder.push(tierName);
-  }
-  const rawTierMeta = readJsonRecord(referralConfig.vipTierMeta);
-  const milestoneTierImages = new Map<string, string>();
-  for (const [tierName, meta] of Object.entries(rawTierMeta)) {
-    const imageUrl = String(meta?.imageUrl || "").trim();
-    if (imageUrl) milestoneTierImages.set(tierName.trim().toLowerCase(), imageUrl);
-  }
   const descendants: Array<{ user: typeof user; level: number }> = [];
   let frontier = [user];
   const visited = new Set<string>([user.phone]);
   for (let level = 1; level <= 4; level += 1) {
-    const parentReferences = Array.from(new Set(frontier.flatMap((parent) => [parent.phone, parent.inviteCode].filter(Boolean) as string[])));
+    const parentReferences = Array.from(
+      new Set(frontier.flatMap((parent) => [parent.phone, parent.inviteCode].filter(Boolean) as string[]))
+    );
     if (parentReferences.length === 0) break;
     const normalizedReferences = parentReferences.map((reference) => reference.toUpperCase());
-    const referenceList = sql.join(normalizedReferences.map((reference) => sql`${reference}`), sql`, `);
-    const nextLevelRows = await drizzleDb.select().from(schema.users)
+    const referenceList = sql.join(
+      normalizedReferences.map((reference) => sql`${reference}`),
+      sql`, `
+    );
+    const nextLevelRows = await drizzleDb
+      .select()
+      .from(schema.users)
       .where(sql`upper(trim(${schema.users.referredByCode})) in (${referenceList})`);
     const nextLevel = nextLevelRows.filter((candidate) => !visited.has(candidate.phone));
     for (const candidate of nextLevel) {
@@ -1772,29 +1262,24 @@ export async function getReferreeStatsList(phoneOrCode: string): Promise<Referra
     if (frontier.length === 0) break;
   }
 
-  const descendantPhones = descendants.map((entry) => entry.user.phone);
-  const allSubs = descendantPhones.length > 0
-    ? await drizzleDb.select().from(schema.subscriptions).where(inArray(schema.subscriptions.userId, descendantPhones))
-    : [];
-  const subsByUser = new Map<string, typeof allSubs>();
-  for (const sub of allSubs) {
-    const current = subsByUser.get(sub.userId) || [];
-    current.push(sub);
-    subsByUser.set(sub.userId, current);
-  }
-
-  // Referral reporting must show income that was actually credited, not the
-  // referred user's product spend multiplied by today's Site Config rates.
-  // Purchase referral payouts are ledgered with their source user and level;
-  // the signup bonus uses the referred user's phone as the legacy itemId.
+  // Referral reporting must show income that was actually credited, not a
+  // multiple of the referred user's spend. Purchase referral payouts are
+  // ledgered with their source user and level; the signup bonus uses the
+  // referred user's phone as the legacy itemId.
   const incomeByUser = new Map<string, number>();
   let ledgerTotal = 0;
   const descendantByPhone = new Map(descendants.map((entry) => [entry.user.phone.toUpperCase(), entry]));
-  const referralTransactions = await drizzleDb.select().from(schema.transactions)
+  const referralTransactions = await drizzleDb
+    .select()
+    .from(schema.transactions)
     .where(eq(schema.transactions.userId, user.phone));
   for (const transaction of referralTransactions) {
     const canon = canonicalTypeOf(String(transaction.type), transaction.metadata) as string;
-    if (!["referral_signup_bonus", "referral_level_income"].includes(canon) || !["SUCCESSFUL", "COMPLETED"].includes(String(transaction.status).toUpperCase())) continue;
+    if (
+      !["referral_signup_bonus", "referral_level_income"].includes(canon) ||
+      !["SUCCESSFUL", "COMPLETED"].includes(String(transaction.status).toUpperCase())
+    )
+      continue;
     const metadata = readJsonRecord(transaction.metadata);
     const sourceUserPhone = String(metadata.sourceUserPhone || transaction.itemId || "").trim();
     const source = descendantByPhone.get(sourceUserPhone.toUpperCase());
@@ -1822,103 +1307,30 @@ export async function getReferreeStatsList(phoneOrCode: string): Promise<Referra
 
   const stats: ReferralStat[] = [];
   for (const { user: candidate, level } of descendants) {
-    const userSubs = subsByUser.get(candidate.phone) || [];
-    const activeProducts = userSubs.filter((sub) => sub.status === "active");
-    const claimedTiers = new Set(readJsonStringArray((candidate as any).claimedTierRewards).map((name) => name.trim().toLowerCase()));
-    const activeTier = milestoneTierOrder.find((name) => !claimedTiers.has(name.toLowerCase())) || milestoneTierOrder[milestoneTierOrder.length - 1] || "";
-    const milestoneTierImageUrl = milestoneTierImages.get(activeTier.toLowerCase()) || "";
     stats.push({
       phone: candidate.phone,
       username: candidate.username || "",
       level,
       joinedDate: candidate.createdAt || "",
       rewardAmount: incomeByUser.get(candidate.phone) || 0,
-      activeProductsCount: activeProducts.length,
-      ...(milestoneTierImageUrl ? { milestoneTierImageUrl } : {})
+      activeProductsCount: 0
     });
   }
   return stats;
 }
 
-
-export async function getChatMessages(roomId: string = "global"): Promise<ChatMessage[]> {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      const rows = await drizzleDb.select().from(schema.chatMessages).where(eq(schema.chatMessages.roomId, roomId)).orderBy(asc(schema.chatMessages.timestamp)).limit(500);
-      if (rows.length > 0) {
-        return rows.map(r => ({
-          id: r.id,
-          roomId: r.roomId,
-          sender: r.sender,
-          senderName: r.senderName,
-          text: r.text,
-          image: r.image || undefined,
-          timestamp: r.timestamp
-        }));
-      }
-    } catch (err) {
-      console.warn("[Database] getChatMessages error:", err);
-    }
-  }
-  return [];
-}
-
-export async function sendChatMessage(roomIdOrMsg: any, sender?: string, senderName?: string, text?: string, image?: string): Promise<ChatMessage> {
-  let msg: ChatMessage;
-  if (typeof roomIdOrMsg === "object" && roomIdOrMsg !== null) {
-    msg = {
-      id: "msg_" + crypto.randomBytes(8).toString("hex"),
-      roomId: roomIdOrMsg.roomId || "global",
-      sender: roomIdOrMsg.sender,
-      senderName: roomIdOrMsg.senderName,
-      text: roomIdOrMsg.text || "",
-      image: roomIdOrMsg.image,
-      timestamp: new Date().toISOString()
-    };
-  } else {
-    msg = {
-      id: "msg_" + crypto.randomBytes(8).toString("hex"),
-      roomId: roomIdOrMsg || "global",
-      sender: sender || "",
-      senderName: senderName || "",
-      text: text || "",
-      image,
-      timestamp: new Date().toISOString()
-    };
-  }
-
-
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      await drizzleDb.insert(schema.chatMessages).values({
-        id: msg.id,
-        roomId: msg.roomId,
-        sender: msg.sender,
-        senderName: msg.senderName,
-        text: msg.text,
-        image: msg.image || null,
-        timestamp: msg.timestamp
-      });
-    } catch (err) {
-      console.warn("[Database] sendChatMessage error:", err);
-    }
-  }
-
-  return msg;
-}
-
-
 export async function fetchSystemDashboardStats() {
   const drizzleDb = requireDatabase("load dashboard statistics");
   try {
-    const [userCount, nodeCount, depositTotals, withdrawalTotals] = await Promise.all([
+    const [userCount, depositTotals, withdrawalTotals] = await Promise.all([
       drizzleDb.select({ count: sql<number>`count(*)` }).from(schema.users),
-      drizzleDb.select({ count: sql<number>`count(*)` }).from(schema.subscribedNodes).where(eq(schema.subscribedNodes.status, "active")),
-      drizzleDb.select({ total: sql<number>`coalesce(sum(amount), 0)` }).from(schema.transactions)
+      drizzleDb
+        .select({ total: sql<number>`coalesce(sum(amount), 0)` })
+        .from(schema.transactions)
         .where(sql`type = 'deposit' and upper(status) in ('SUCCESSFUL', 'COMPLETED')`),
-      drizzleDb.select({ total: sql<number>`coalesce(sum(amount), 0)` }).from(schema.transactions)
+      drizzleDb
+        .select({ total: sql<number>`coalesce(sum(amount), 0)` })
+        .from(schema.transactions)
         .where(sql`type = 'withdrawal' and upper(status) in ('SUCCESSFUL', 'COMPLETED')`)
     ]);
 
@@ -1926,14 +1338,12 @@ export async function fetchSystemDashboardStats() {
       totalUsers: Number(userCount[0]?.count || 0),
       totalDeposits: Number(depositTotals[0]?.total || 0),
       totalWithdrawals: Number(withdrawalTotals[0]?.total || 0),
-      activeNodes: Number(nodeCount[0]?.count || 0),
       onlineUsers: 0
     };
   } catch (err) {
     throw databaseFailure("load dashboard statistics", err);
   }
 }
-
 
 export async function createNotification(
   phone: string,
@@ -1977,10 +1387,14 @@ export async function createNotification(
 export async function getUserNotifications(phone: string): Promise<NotificationItem[]> {
   const drizzleDb = getDb();
   if (drizzleDb) {
-    const notifs = await drizzleDb.select().from(schema.notifications).where(eq(schema.notifications.userId, phone)).orderBy(desc(schema.notifications.timestamp));
+    const notifs = await drizzleDb
+      .select()
+      .from(schema.notifications)
+      .where(eq(schema.notifications.userId, phone))
+      .orderBy(desc(schema.notifications.timestamp));
     const ancs = await drizzleDb.select().from(schema.announcements).orderBy(desc(schema.announcements.createdAt));
-    
-    const directLogs = notifs.map(n => ({
+
+    const directLogs = notifs.map((n) => ({
       id: n.id,
       userId: n.userId,
       title: n.title,
@@ -1992,7 +1406,7 @@ export async function getUserNotifications(phone: string): Promise<NotificationI
       read: false
     }));
 
-    const announcementsList = ancs.map(anc => ({
+    const announcementsList = ancs.map((anc) => ({
       id: anc.id,
       userId: phone,
       title: anc.title,
@@ -2014,7 +1428,12 @@ export async function getUserNotifications(phone: string): Promise<NotificationI
   return [];
 }
 
-export async function processDeposit(phone: string, amount: number, operator?: string, depositPhone?: string): Promise<UserProfile> {
+export async function processDeposit(
+  phone: string,
+  amount: number,
+  operator?: string,
+  depositPhone?: string
+): Promise<UserProfile> {
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("Deposit amount must be greater than zero.");
   const siteConfig = await getSiteConfig();
   const minimumDeposit = getMinimumDepositAmount(siteConfig);
@@ -2092,24 +1511,25 @@ export async function saveTransaction(
 
   const drizzleDb = requireDatabase("save the transaction");
   try {
-      await drizzleDb.insert(schema.transactions).values({
-        id: tx.id,
-        userId: tx.userId,
-        type: tx.type,
-        amount: tx.amount,
-        currency: tx.currency || "UGX",
-        status: tx.status || "pending",
-        paymentMethod: tx.paymentMethod || "",
-        phone: tx.phone || "",
-        usdtAddress: tx.usdtAddress || "",
-        itemId: tx.itemId || "",
-        operator: tx.operator || "",
-        mode: tx.mode || "",
-        metadata: tx.metadata || null,
-        externalReference: normalizeExternalReference(tx.externalReference || (tx.type === "deposit" ? tx.id : "")) || null,
-        balanceAppliedAt: tx.balanceAppliedAt || null,
-        timestamp: tx.timestamp || new Date().toISOString()
-      });
+    await drizzleDb.insert(schema.transactions).values({
+      id: tx.id,
+      userId: tx.userId,
+      type: tx.type,
+      amount: tx.amount,
+      currency: tx.currency || "UGX",
+      status: tx.status || "pending",
+      paymentMethod: tx.paymentMethod || "",
+      phone: tx.phone || "",
+      usdtAddress: tx.usdtAddress || "",
+      itemId: tx.itemId || "",
+      operator: tx.operator || "",
+      mode: tx.mode || "",
+      metadata: tx.metadata || null,
+      externalReference:
+        normalizeExternalReference(tx.externalReference || (tx.type === "deposit" ? tx.id : "")) || null,
+      balanceAppliedAt: tx.balanceAppliedAt || null,
+      timestamp: tx.timestamp || new Date().toISOString()
+    });
   } catch (err) {
     throw databaseFailure("save the transaction", err);
   }
@@ -2118,8 +1538,7 @@ export async function saveTransaction(
 export async function getTransaction(txId: string) {
   const drizzleDb = requireDatabase("load the transaction");
   try {
-    const rows = await drizzleDb.select().from(schema.transactions)
-      .where(eq(schema.transactions.id, txId)).limit(1);
+    const rows = await drizzleDb.select().from(schema.transactions).where(eq(schema.transactions.id, txId)).limit(1);
     return rows[0] || null;
   } catch (err) {
     throw databaseFailure("load the transaction", err);
@@ -2137,13 +1556,11 @@ export async function getTransactionByExternalReference(reference: string, opera
     );
     const lookup = operator
       ? or(
-        sql`UPPER(${schema.transactions.id}) = ${normalizedReference}`,
-        and(sql`UPPER(${schema.transactions.operator}) = ${normalizeExternalReference(operator)}`, referenceMatch)
-      )
+          sql`UPPER(${schema.transactions.id}) = ${normalizedReference}`,
+          and(sql`UPPER(${schema.transactions.operator}) = ${normalizeExternalReference(operator)}`, referenceMatch)
+        )
       : or(sql`UPPER(${schema.transactions.id}) = ${normalizedReference}`, referenceMatch);
-    const rows = await drizzleDb.select().from(schema.transactions)
-      .where(lookup)
-      .limit(1);
+    const rows = await drizzleDb.select().from(schema.transactions).where(lookup).limit(1);
     return rows[0] || null;
   } catch (err) {
     throw databaseFailure("find the external transaction reference", err);
@@ -2163,14 +1580,18 @@ export async function completeSuccessfulDeposit(
 
   try {
     await drizzleDb.transaction(async (tx) => {
-      const rows = await tx.select().from(schema.transactions)
+      const rows = await tx
+        .select()
+        .from(schema.transactions)
         .where(eq(schema.transactions.id, transactionId))
         .limit(1)
         .for("update");
       const transaction = rows[0];
-      if (!transaction) throw new DepositSettlementError("Payment transaction was not found. It may not have been recorded yet.");
+      if (!transaction)
+        throw new DepositSettlementError("Payment transaction was not found. It may not have been recorded yet.");
       if (transaction.type !== "deposit") throw new DepositSettlementError("The transaction is not a deposit.");
-      if (String(transaction.status).toUpperCase() === "FAILED") throw new DepositSettlementError("This deposit was already rejected.");
+      if (String(transaction.status).toUpperCase() === "FAILED")
+        throw new DepositSettlementError("This deposit was already rejected.");
 
       // balanceAppliedAt is the idempotency key. A webhook, status poll, or
       // admin click can safely repeat this function without double-crediting.
@@ -2180,49 +1601,61 @@ export async function completeSuccessfulDeposit(
         );
         const paymentOperator = normalizeExternalReference(transaction.operator);
         if (paymentReference) {
-          const duplicateReferenceRows = await tx.select({ id: schema.transactions.id })
+          const duplicateReferenceRows = await tx
+            .select({ id: schema.transactions.id })
             .from(schema.transactions)
-            .where(and(
-              ne(schema.transactions.id, transaction.id),
-              or(
-                sql`UPPER(${schema.transactions.id}) = ${paymentReference}`,
-                and(
-                  sql`UPPER(${schema.transactions.operator}) = ${paymentOperator}`,
-                  or(
-                    eq(schema.transactions.externalReference, paymentReference),
-                    sql`UPPER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${schema.transactions.metadata}, '$.externalReference')))) = ${paymentReference}`
+            .where(
+              and(
+                ne(schema.transactions.id, transaction.id),
+                or(
+                  sql`UPPER(${schema.transactions.id}) = ${paymentReference}`,
+                  and(
+                    sql`UPPER(${schema.transactions.operator}) = ${paymentOperator}`,
+                    or(
+                      eq(schema.transactions.externalReference, paymentReference),
+                      sql`UPPER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${schema.transactions.metadata}, '$.externalReference')))) = ${paymentReference}`
+                    )
                   )
                 )
               )
-            ))
+            )
             .limit(1);
           if (duplicateReferenceRows.length) {
-            throw new DepositSettlementError("This payment reference is attached to another transaction and cannot be credited again.");
+            throw new DepositSettlementError(
+              "This payment reference is attached to another transaction and cannot be credited again."
+            );
           }
         }
 
-        const userRows = await tx.select().from(schema.users)
+        const userRows = await tx
+          .select()
+          .from(schema.users)
           .where(eq(schema.users.phone, transaction.userId))
           .limit(1)
           .for("update");
         const user = userRows[0];
         if (!user) throw new DepositSettlementError("The account for this deposit no longer exists.");
 
-        await tx.update(schema.users).set({
-          rechargeBalance: sql`${schema.users.rechargeBalance} + ${transaction.amount}`,
-          totalDeposits: sql`${schema.users.totalDeposits} + ${transaction.amount}`
-        }).where(eq(schema.users.phone, user.phone));
+        await tx
+          .update(schema.users)
+          .set({
+            points: sql`${schema.users.points} + ${transaction.amount}`,
+            totalDeposits: sql`${schema.users.totalDeposits} + ${transaction.amount}`
+          })
+          .where(eq(schema.users.phone, user.phone));
 
-        await tx.update(schema.transactions).set({
-          status: "SUCCESSFUL",
-          balanceAppliedAt: new Date().toISOString()
-        }).where(and(
-          eq(schema.transactions.id, transaction.id),
-          isNull(schema.transactions.balanceAppliedAt)
-        ));
+        await tx
+          .update(schema.transactions)
+          .set({
+            status: "SUCCESSFUL",
+            balanceAppliedAt: new Date().toISOString()
+          })
+          .where(and(eq(schema.transactions.id, transaction.id), isNull(schema.transactions.balanceAppliedAt)));
         settled = true;
       } else if (String(transaction.status).toUpperCase() !== "SUCCESSFUL") {
-        await tx.update(schema.transactions).set({ status: "SUCCESSFUL" })
+        await tx
+          .update(schema.transactions)
+          .set({ status: "SUCCESSFUL" })
           .where(eq(schema.transactions.id, transaction.id));
         settled = true;
       }
@@ -2245,20 +1678,13 @@ export async function completeSuccessfulDeposit(
     await createNotification(
       settledTransaction.userId,
       "Deposit Successful",
-      `Your deposit of ${depositLabel} has been confirmed and credited to your Trading capital. Reference: ${transactionId}.`,
+      `Your deposit of ${depositLabel} has been confirmed and credited to your balance. Reference: ${transactionId}.`,
       "deposit",
       settledAmount
     );
-    await sendChatMessage({
-      roomId: "shared",
-      sender: "system",
-      senderName: "SYSTEM BROADCAST",
-      text: `User ${settledTransaction.userId.slice(0, 4)}*** topped up ${depositLabel}!`
-    });
   }
   return settledUser;
 }
-
 
 export async function completeSuccessfulWithdrawal(txId: string): Promise<any> {
   const drizzleDb = requireDatabase("settle the withdrawal");
@@ -2267,7 +1693,9 @@ export async function completeSuccessfulWithdrawal(txId: string): Promise<any> {
   let settledPayoutAmount = 0;
 
   await drizzleDb.transaction(async (tx) => {
-    const rows = await tx.select().from(schema.transactions)
+    const rows = await tx
+      .select()
+      .from(schema.transactions)
       .where(eq(schema.transactions.id, txId))
       .limit(1)
       .for("update");
@@ -2287,12 +1715,15 @@ export async function completeSuccessfulWithdrawal(txId: string): Promise<any> {
     const metadata = readJsonRecord(transaction.metadata);
     const payoutAmount = Math.max(0, Number(metadata.payoutAmount ?? transaction.amount));
     settledPayoutAmount = payoutAmount;
-    const userRows = await tx.select().from(schema.users)
+    const userRows = await tx
+      .select()
+      .from(schema.users)
       .where(eq(schema.users.phone, transaction.userId))
       .limit(1)
       .for("update");
     if (!userRows[0]) throw new Error("The account for this withdrawal no longer exists.");
-    await tx.update(schema.users)
+    await tx
+      .update(schema.users)
       .set({ withdrawnCash: sql`${schema.users.withdrawnCash} + ${payoutAmount}` })
       .where(eq(schema.users.phone, transaction.userId));
     // Record the provider's own payout id if it sent one, but never overwrite
@@ -2303,16 +1734,17 @@ export async function completeSuccessfulWithdrawal(txId: string): Promise<any> {
       metadata.providerReference || metadata.provider_reference || metadata.trans_id || ""
     );
     if (providerRef) {
-      await tx.update(schema.transactions)
+      await tx
+        .update(schema.transactions)
         .set({ providerReference: sql`COALESCE(NULLIF(${schema.transactions.providerReference}, ''), ${providerRef})` })
-        .where(and(
-          eq(schema.transactions.id, txId),
-          sql`(${schema.transactions.providerReference} IS NULL OR ${schema.transactions.providerReference} = '')`
-        ));
+        .where(
+          and(
+            eq(schema.transactions.id, txId),
+            sql`(${schema.transactions.providerReference} IS NULL OR ${schema.transactions.providerReference} = '')`
+          )
+        );
     }
-    await tx.update(schema.transactions)
-      .set({ status: "SUCCESSFUL" })
-      .where(eq(schema.transactions.id, txId));
+    await tx.update(schema.transactions).set({ status: "SUCCESSFUL" }).where(eq(schema.transactions.id, txId));
     settled = true;
   });
 
@@ -2331,30 +1763,9 @@ export async function completeSuccessfulWithdrawal(txId: string): Promise<any> {
       "withdraw",
       settledPayoutAmount
     );
-    await sendChatMessage({
-      roomId: "shared",
-      sender: "system",
-      senderName: "SYSTEM BROADCAST",
-      text: `User ${userId.slice(0, 4)}*** received ${settledLabel}!`
-    });
   }
   return { status: "SUCCESSFUL", profile };
 }
-
-
-export async function completeSuccessfulGpuActivation(
-  userId: string,
-  itemId?: string,
-  transId?: string,
-  phone?: string,
-  operator?: string,
-  amount?: number
-): Promise<SubscribedNode> {
-  const targetUser = phone || userId;
-  const targetItem = itemId || "ds_node_1";
-  return await subscribeToItem(targetUser, targetItem);
-}
-
 
 export async function completeFailedTransaction(txId: string) {
   const drizzleDb = requireDatabase("reject the transaction");
@@ -2364,7 +1775,9 @@ export async function completeFailedTransaction(txId: string) {
   let transactionType = "";
 
   await drizzleDb.transaction(async (dbTx) => {
-    const rows = await dbTx.select().from(schema.transactions)
+    const rows = await dbTx
+      .select()
+      .from(schema.transactions)
       .where(eq(schema.transactions.id, txId))
       .limit(1)
       .for("update");
@@ -2381,30 +1794,32 @@ export async function completeFailedTransaction(txId: string) {
     }
 
     if (transaction.type === "withdrawal") {
-      const metadata = transaction.metadata && typeof transaction.metadata === "object"
-        ? transaction.metadata as Record<string, any>
-        : {};
+      const metadata =
+        transaction.metadata && typeof transaction.metadata === "object"
+          ? (transaction.metadata as Record<string, any>)
+          : {};
       const refundAmount = Number(metadata.requestedAmount ?? transaction.amount);
-      const userRows = await dbTx.select().from(schema.users)
+      const userRows = await dbTx
+        .select()
+        .from(schema.users)
         .where(eq(schema.users.phone, transaction.userId))
         .limit(1)
         .for("update");
       if (!userRows[0]) throw new Error("The account for this withdrawal no longer exists.");
-      await dbTx.update(schema.users)
+      await dbTx
+        .update(schema.users)
         .set({ points: sql`${schema.users.points} + ${refundAmount}` })
         .where(eq(schema.users.phone, transaction.userId));
       refunded = true;
     }
-    await dbTx.update(schema.transactions)
-      .set({ status: "FAILED" })
-      .where(eq(schema.transactions.id, txId));
+    await dbTx.update(schema.transactions).set({ status: "FAILED" }).where(eq(schema.transactions.id, txId));
   });
 
   if (refunded) {
     await createNotification(
       userId,
       "Withdrawal Failed",
-      `Your withdrawal of UGX ${transactionAmount.toLocaleString()} could not be completed. The requested amount has been returned to your withdrawable balance. Reference: ${txId}.`,
+      `Your withdrawal of UGX ${transactionAmount.toLocaleString()} could not be completed. The requested amount has been returned to your balance. Reference: ${txId}.`,
       "withdraw",
       transactionAmount
     );
@@ -2420,31 +1835,13 @@ export async function completeFailedTransaction(txId: string) {
   return { status: "FAILED" };
 }
 
-
-export async function autoCollectUserYields(phone: string) {
-  const subs = await getUserSubscriptions(phone);
-  let totalClaimed = 0;
-  for (const sub of subs) {
-    try {
-      const res = await claimDailyReward(phone, sub.id);
-      if (res.success) totalClaimed += res.reward;
-    } catch (e) {
-      // already claimed today
-    }
-  }
-  return totalClaimed;
-}
-
 export async function flushDatabase(): Promise<{ success: boolean; deletedCount: number }> {
   const drizzleDb = getDb();
   if (!drizzleDb) throw new Error("Database not connected");
   const tables = [
     schema.notifications,
-    schema.chatMessages,
     schema.transactions,
-    schema.subscribedNodes,
     schema.giftCodes,
-    schema.catalogProducts,
     schema.announcements,
     schema.users
   ];
@@ -2465,26 +1862,28 @@ export async function adminGetAllUsers(): Promise<UserProfile[]> {
     try {
       const rows = await drizzleDb.select().from(schema.users);
       if (rows.length > 0) {
-        list = rows.map(u => ({
+        list = rows.map((u) => ({
           phone: u.phone,
           username: u.username,
+          email: u.email || null,
+          avatarUrl: u.avatarUrl || "",
           inviteCode: u.inviteCode,
           referredByCode: u.referredByCode || "",
           operator: u.operator || "MTN",
           points: u.points,
-          rechargeBalance: u.rechargeBalance,
           withdrawnCash: u.withdrawnCash,
           totalDeposits: u.totalDeposits,
           aiIncome: u.aiIncome,
           invitesCount: u.invitesCount,
           referralRewardsEarned: u.referralRewardsEarned,
-          claimedVipTasks: readJsonStringArray(u.claimedVipTasks),
-          claimedTierRewards: readJsonStringArray((u as any).claimedTierRewards),
           locked: u.locked,
           usdtAddress: u.usdtAddress || "",
           lastCheckinDate: u.lastCheckinDate || "",
           checkinStreak: u.checkinStreak,
           redeemedGiftCodes: readJsonStringArray(u.redeemedGiftCodes),
+          stakedTotal: Number((u as any).stakedTotal || 0),
+          winningsTotal: Number((u as any).winningsTotal || 0),
+          taxWithheldTotal: Number((u as any).taxWithheldTotal || 0),
           createdAt: u.createdAt
         }));
       }
@@ -2493,25 +1892,7 @@ export async function adminGetAllUsers(): Promise<UserProfile[]> {
     }
   }
 
-  // Attach accurate active products count for every user profile
-  const allSubs = drizzleDb
-    ? await drizzleDb.select().from(schema.subscribedNodes)
-    : [];
-  const subsByUser = new Map<string, typeof allSubs>();
-  for (const sub of allSubs) {
-    const current = subsByUser.get(sub.userId);
-    if (current) current.push(sub);
-    else subsByUser.set(sub.userId, [sub]);
-  }
-  return list.map(u => {
-    const userActiveSubs = (subsByUser.get(u.phone) || []).filter(s => s.status === "active");
-    return {
-      ...u,
-      activeNodesCount: userActiveSubs.length,
-      activeProductsCount: userActiveSubs.length,
-      activeSubscriptions: userActiveSubs
-    } as any;
-  });
+  return list;
 }
 
 export async function adminOverridePassword(phone: string, newPass: string) {
@@ -2535,7 +1916,6 @@ export async function adminGetAllTransactions(): Promise<any[]> {
   });
 }
 
-
 export async function adminUpdateTransactionStatus(txId: string, status: string) {
   const normalizedStatus = String(status || "").toUpperCase();
   if (!["PENDING", "SUCCESSFUL", "COMPLETED", "FAILED"].includes(normalizedStatus)) {
@@ -2552,7 +1932,13 @@ export async function adminUpdateTransactionStatus(txId: string, status: string)
 
   if (normalizedStatus === "SUCCESSFUL" || normalizedStatus === "COMPLETED") {
     if (transaction.type === "deposit") {
-      await completeSuccessfulDeposit(transaction.userId, transaction.amount, transaction.phone || undefined, transaction.operator || undefined, transaction.id);
+      await completeSuccessfulDeposit(
+        transaction.userId,
+        transaction.amount,
+        transaction.phone || undefined,
+        transaction.operator || undefined,
+        transaction.id
+      );
       return { status: "SUCCESSFUL" };
     }
     if (isWithdrawal) return await completeSuccessfulWithdrawal(txId);
@@ -2565,87 +1951,19 @@ export async function adminUpdateTransactionStatus(txId: string, status: string)
 
   const drizzleDb = requireDatabase("update the transaction status");
   try {
-    await drizzleDb.update(schema.transactions)
-      .set({ status: "PENDING" })
-      .where(eq(schema.transactions.id, txId));
+    await drizzleDb.update(schema.transactions).set({ status: "PENDING" }).where(eq(schema.transactions.id, txId));
     return { status: "PENDING" };
   } catch (err) {
     throw databaseFailure("update the transaction status", err);
   }
 }
 
-
-export async function adminGetCatalogItems() {
-  const items = await getSubscriptionItems();
-  const drizzleDb = getDb();
-  const allSubs = drizzleDb ? await drizzleDb.select().from(schema.subscribedNodes) : [];
-
-  // Attach activeSubscribers count to each product item
-  return items.map(item => {
-    const activeSubCount = allSubs.filter(s => s.itemId === item.id && s.status === "active").length;
-    return {
-      ...item,
-      activeSubscribers: activeSubCount
-    };
-  });
-}
-
-export async function adminSaveCatalogItem(item: SubscriptionItem) {
-  const drizzleDb = requireDatabase("save the catalog product");
-  try {
-    await drizzleDb.insert(schema.catalogProducts).values({
-      id: item.id,
-      name: item.name,
-      image: item.image || item.imageUrl || "",
-      imageUrl: item.imageUrl || item.image || "",
-      amount: item.amount,
-      duration: item.duration,
-      dailyYield: item.dailyYield,
-      category: item.category || "DS",
-      inviteBonusPercent: Number(item.inviteBonusPercent || 0),
-      outOfStock: item.outOfStock === true,
-      disabled: item.disabled === true
-    }).onDuplicateKeyUpdate({ set: {
-      name: item.name,
-      image: item.image || item.imageUrl || "",
-      imageUrl: item.imageUrl || item.image || "",
-      amount: item.amount,
-      duration: item.duration,
-      dailyYield: item.dailyYield,
-      category: item.category || "DS",
-      inviteBonusPercent: Number(item.inviteBonusPercent || 0),
-      outOfStock: item.outOfStock === true,
-      disabled: item.disabled === true
-    } });
-  } catch (err) {
-    throw databaseFailure("save the catalog product", err);
-  }
-}
-
-export async function adminDeleteCatalogItem(itemId: string) {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    try {
-      await drizzleDb.delete(schema.catalogProducts).where(eq(schema.catalogProducts.id, itemId));
-    } catch (err) {
-      console.warn("[Database] adminDeleteCatalogItem error:", err);
-    }
-  }
-}
-
-
-export async function adminDeleteAllCatalogItems(): Promise<{ count: number }> {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    const rows = await drizzleDb.select().from(schema.catalogProducts);
-    await drizzleDb.delete(schema.catalogProducts);
-    return { count: rows.length };
-  }
-  return { count: 0 };
-}
-
-
-export async function adminCreateGiftCode(code: string, amount: number, maxRedemptions: number = 1, expiryDate?: string) {
+export async function adminCreateGiftCode(
+  code: string,
+  amount: number,
+  maxRedemptions: number = 1,
+  expiryDate?: string
+) {
   const gift = {
     id: "gift_" + crypto.randomBytes(6).toString("hex"),
     code: code.toUpperCase(),
@@ -2690,7 +2008,6 @@ export async function adminDeleteGiftCode(code: string) {
   }
 }
 
-
 /**
  * Count of gift codes the user can still act on: active, unexpired,
  * redemptions left, and not already redeemed by this phone. Drives the
@@ -2707,14 +2024,22 @@ export async function getAvailableGiftCodeCount(phone: string): Promise<number> 
     if (cleanPhone) {
       const userRows = await drizzleDb.select().from(schema.users).where(eq(schema.users.phone, cleanPhone));
       // MariaDB hands JSON columns back as text — normalize before .map.
-      if (userRows.length > 0) redeemed = readJsonStringArray(userRows[0].redeemedGiftCodes).map((c) => String(c).trim().toUpperCase());
+      if (userRows.length > 0)
+        redeemed = readJsonStringArray(userRows[0].redeemedGiftCodes).map((c) => String(c).trim().toUpperCase());
     }
     return rows.filter((g: any) => {
       if (String(g.status || "").toLowerCase() !== "active") return false;
       const expiry = new Date(g.expiryDate).getTime();
       if (Number.isFinite(expiry) && expiry <= now) return false;
       if (Number(g.currentRedemptions || 0) >= Number(g.maxRedemptions || 1)) return false;
-      if (redeemed.includes(String(g.code || "").trim().toUpperCase())) return false;
+      if (
+        redeemed.includes(
+          String(g.code || "")
+            .trim()
+            .toUpperCase()
+        )
+      )
+        return false;
       return true;
     }).length;
   } catch (err) {
@@ -2735,10 +2060,13 @@ export async function redeemGiftCode(phone: string, code: string) {
     const user = userRows[0];
     const redeemed = readJsonStringArray(user.redeemedGiftCodes);
     if (redeemed.includes(cleanCode)) throw new Error("You have already redeemed this code.");
-    
+
     redeemed.push(cleanCode);
     const newPoints = (user.points || 0) + gift.amount;
-    await drizzleDb.update(schema.users).set({ points: newPoints, redeemedGiftCodes: redeemed }).where(eq(schema.users.phone, phone));
+    await drizzleDb
+      .update(schema.users)
+      .set({ points: newPoints, redeemedGiftCodes: redeemed })
+      .where(eq(schema.users.phone, phone));
 
     const newTxId = "tx_" + Date.now();
     await drizzleDb.insert(schema.transactions).values({
@@ -2757,7 +2085,6 @@ export async function redeemGiftCode(phone: string, code: string) {
   throw new Error("DB not connected");
 }
 
-
 export async function dailyCheckin(phone: string) {
   const user = await getUserProfile(phone);
   if (!user) throw new Error("User not found");
@@ -2771,8 +2098,8 @@ export async function dailyCheckin(phone: string) {
   }
 
   const config = await getSiteConfig();
-  const base = (config.checkinBaseBonus !== undefined && config.checkinBaseBonus !== null) ? config.checkinBaseBonus : 0;
-  const inc = (config.checkinIncrement !== undefined && config.checkinIncrement !== null) ? config.checkinIncrement : 0;
+  const base = config.checkinBaseBonus !== undefined && config.checkinBaseBonus !== null ? config.checkinBaseBonus : 0;
+  const inc = config.checkinIncrement !== undefined && config.checkinIncrement !== null ? config.checkinIncrement : 0;
   // A streak is consecutive platform days only: claiming after a missed day
   // restarts at 1 instead of inflating forever. The calendar UI renders this
   // same rule, so previews and payouts can never disagree.
@@ -2780,9 +2107,9 @@ export async function dailyCheckin(phone: string) {
   const previousStreak = Number(user.checkinStreak || 0);
   const streakKept = user.lastCheckinDate === yesterday;
   const currentStreak = streakKept ? previousStreak + 1 : 1;
-  const bonus = base + ((currentStreak - 1) * inc);
+  const bonus = base + (currentStreak - 1) * inc;
 
-  // Credit directly to withdrawable balance (points)!
+  // Credit directly to balance (points)!
   user.points = (user.points || 0) + bonus;
   user.lastCheckinDate = today;
   user.checkinStreak = currentStreak;
@@ -2807,653 +2134,40 @@ export async function dailyCheckin(phone: string) {
   await createNotification(
     phone,
     "Daily Check-in Reward",
-    `You checked in successfully for Day ${currentStreak} and earned UGX ${bonus.toLocaleString()} credited to your withdrawable balance!`,
+    `You checked in successfully for Day ${currentStreak} and earned UGX ${bonus.toLocaleString()} credited to your balance!`,
     "checkin"
   );
 
   return { amount: bonus, bonus, streak: user.checkinStreak, reset: !streakKept && previousStreak > 1 };
 }
 
-export async function getVipTaskboard(phone: string) {
-  const user = await getUserProfile(phone);
-  if (!user) throw new Error("User not found");
-
-  const config = await getSiteConfig();
-  const configuredTasks = Array.isArray(config.vipTasks) ? config.vipTasks : [];
-  const referrals = await getReferreeStatsList(phone);
-  const rawLevel1Bonus = referrals.filter((ref) => Number(ref.level) === 1).reduce((sum, ref) => sum + Number(ref.rewardAmount || 0), 0);
-  const level2Bonus = referrals.filter((ref) => Number(ref.level) === 2).reduce((sum, ref) => sum + Number(ref.rewardAmount || 0), 0);
-  const level3Bonus = referrals.filter((ref) => Number(ref.level) === 3).reduce((sum, ref) => sum + Number(ref.rewardAmount || 0), 0);
-  const level4Bonus = referrals.filter((ref) => Number(ref.level) === 4).reduce((sum, ref) => sum + Number(ref.rewardAmount || 0), 0);
-  const reportedReferralIncome = Math.max(0, Number(user.referralRewardsEarned || 0));
-  const reportedByLevel = rawLevel1Bonus + level2Bonus + level3Bonus + level4Bonus;
-  const legacyUnallocated = Math.max(0, reportedReferralIncome - reportedByLevel);
-  const level1Bonus = rawLevel1Bonus + legacyUnallocated;
-  const totalReferralBonus = Math.max(reportedReferralIncome, rawLevel1Bonus + level2Bonus + level3Bonus + level4Bonus);
-  // Milestones qualify on operator lifetime points: gross credited ledger
-  // income across every type that pays withdrawable balance (yields,
-  // referrals, check-ins, gifts, milestones, registration). requiredBonus is
-  // the points threshold. Keep accumulatedBonus populated for compatibility.
-  const accumulatedBonus = totalReferralBonus;
-  const drizzleDb = requireDatabase("total operator points");
-  const opResult: any = await drizzleDb.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM transactions WHERE user_id = ${phone} AND type IN ('daily_yield', 'referral_signup_bonus', 'referral_level_income', 'daily_checkin_bonus', 'gift_code', 'vip_task', 'registration_bonus') AND UPPER(status) IN ('SUCCESSFUL', 'COMPLETED')`);
-  const opRows = Array.isArray(opResult?.[0]) ? opResult[0] : [];
-  const operatorPoints = Math.max(0, Number(opRows?.[0]?.total ?? 0));
-  const transactionMetricResult: any = await drizzleDb.execute(sql`
-    SELECT
-      COALESCE(SUM(CASE WHEN type IN ('deposit', 'balance', 'manual') THEN amount ELSE 0 END), 0) AS successful_deposits,
-      COALESCE(SUM(CASE WHEN type IN ('withdrawal', 'withdraw') THEN amount ELSE 0 END), 0) AS successful_withdrawals
-    FROM transactions
-    WHERE user_id = ${phone}
-      AND type IN ('deposit', 'balance', 'manual', 'withdrawal', 'withdraw')
-      AND UPPER(status) IN ('SUCCESSFUL', 'COMPLETED')
-  `);
-  const transactionMetricRows = Array.isArray(transactionMetricResult?.[0]) ? transactionMetricResult[0] : [];
-  const successfulDeposits = Math.max(0, Number(transactionMetricRows?.[0]?.successful_deposits ?? 0));
-  const successfulWithdrawals = Math.max(0, Number(transactionMetricRows?.[0]?.successful_withdrawals ?? 0));
-  const claimedTiers: string[] = Array.isArray((user as any).claimedTierRewards) ? (user as any).claimedTierRewards : [];
-  const rawTierRewards: Record<string, any> = readJsonRecord((config as any).vipTierRewards);
-  const rawTierTaskRewards: Record<string, any> = readJsonRecord((config as any).vipTierTaskRewards);
-  const manualClaimCategories = Array.isArray((config as any).vipManualClaimCategories)
-    ? (config as any).vipManualClaimCategories.map((name: unknown) => String(name || "").trim()).filter(Boolean)
-    : [];
-  const taskClaimRows = await drizzleDb.select().from(schema.vipTaskClaims).where(eq(schema.vipTaskClaims.userId, phone));
-  const claimsByTask = new Map(taskClaimRows.map((claim) => [claim.taskId, claim]));
-  const rawTierMeta: Record<string, any> = readJsonRecord((config as any).vipTierMeta);
-  const invitesCount = Math.max(0, Number((user as any).invitesCount || 0));
-  let milestonesClaimed = 0;
-
-  // Per-milestone event metrics for the mockup one-shots (First Run,
-  // 7-Day Streak, First 100K, Clean Exit, Still Running). Tasks created
-  // before metrics existed carry no `metric` key and keep the legacy
-  // operator-points ladder behaviour, so existing rows keep working.
-  // Cumulative check-in days from transaction history — survives streak breaks.
-  let streakDays = 0;
-  try {
-    const streakResult: any = await drizzleDb.execute(sql`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ${phone} AND type = 'daily_checkin_bonus' AND status IN ('SUCCESSFUL', 'COMPLETED')`);
-    const streakRows = Array.isArray(streakResult?.[0]) ? streakResult[0] : [];
-    streakDays = Number(streakRows?.[0]?.n || 0);
-  } catch {
-    streakDays = Math.max(0, Number((user as any).checkinStreak || 0));
-  }
-  let runsStarted = 0, activeRuns = 0, completedRuns = 0, lifetimeYield = 0;
-  try {
-    const statRows: any[] = await drizzleDb.select({
-      started: sql`count(*)`,
-      active: sql`COALESCE(SUM(CASE WHEN UPPER(${schema.subscribedNodes.status}) = 'ACTIVE' THEN 1 ELSE 0 END), 0)`,
-      completed: sql`COALESCE(SUM(CASE WHEN UPPER(${schema.subscribedNodes.status}) IN ('COMPLETED', 'EXPIRED') THEN 1 ELSE 0 END), 0)`,
-      earned: sql`COALESCE(SUM(${schema.subscribedNodes.totalEarned}), 0)`
-    }).from(schema.subscribedNodes).where(eq(schema.subscribedNodes.userId, phone));
-    const stats = statRows?.[0] || {};
-    runsStarted = Number(stats.started || 0);
-    activeRuns = Number(stats.active || 0);
-    completedRuns = Number(stats.completed || 0);
-    lifetimeYield = Math.max(0, Number(stats.earned || 0));
-  } catch {
-    // Metrics default to zero; the points ladder still works.
-  }
-  // Collector track reuses the runs-finished primitive: claimed collectibles.
-  let collectiblesClaimed = 0;
-  try {
-    const clResult: any = await drizzleDb.execute(sql`SELECT COUNT(*) AS n FROM collectibles WHERE user_id = ${phone} AND claimed_at IS NOT NULL`);
-    const clRows = Array.isArray(clResult?.[0]) ? clResult[0] : [];
-    collectiblesClaimed = Number(clRows?.[0]?.n || 0);
-  } catch {
-    // Table predates migration on exotic hosts; milestones still work.
-  }
-  const metricValue = (metric: string): number => {
-    switch (metric) {
-      case "runs_started": return runsStarted;
-      case "active_runs": return activeRuns;
-      case "completed_runs": return completedRuns;
-      case "collectibles_claimed": return collectiblesClaimed;
-      case "streak_days": return streakDays;
-      case "lifetime_yield": return lifetimeYield;
-      case "invites_count": return invitesCount;
-      case "milestones_claimed": return milestonesClaimed;
-      case "account_created": return 1;
-      case "successful_deposits": return successfulDeposits;
-      case "successful_withdrawals": return successfulWithdrawals;
-      default: return operatorPoints;
-    }
-  };
-
-  // Tier completion rewards are claimed once per stage via claimTierReward.
-  // Each task also carries its tier's per-task reward: social verification
-  // queues it for admin review, while metric tasks credit once their progress
-  // requirement is met.
-  // Admin order is the display order: older milestones on top, new ones
-  // below. Never re-sort by threshold — days, invites, runs and UGX are
-  // incomparable. Stages (= categories) unlock strictly in first-seen
-  // order: a stage opens only once the previous stage's reward is claimed.
-  // Progress still tracks live inside locked stages (e.g. 5/7 days).
-  const stageOrder: string[] = [];
-  for (const task of configuredTasks) {
-    if (!task || (task as any).active === false) continue;
-    const cat = String((task as any).category || "Milestone").trim() || "Milestone";
-    if (!stageOrder.includes(cat)) stageOrder.push(cat);
-  }
-  const claimedTierKeys = new Set(claimedTiers.map((name) => name.trim().toLowerCase()));
-  const activeClaimedTiers = stageOrder.filter((name) => claimedTierKeys.has(name.trim().toLowerCase()));
-  milestonesClaimed = activeClaimedTiers.length;
-  const stageOpen = stageOrder.map((_, idx) => idx === 0 || claimedTierKeys.has(stageOrder[idx - 1].trim().toLowerCase()));
-  // Resolve rewards + meta against exact stage names, matching admin keys
-  // case-insensitively so "Rookie" rewards reach "ROOKIE" tasks.
-  const lowerRewards: Record<string, number> = {};
-  for (const [key, value] of Object.entries(rawTierRewards)) {
-    lowerRewards[String(key).trim().toLowerCase()] = Math.max(0, Number(value) || 0);
-  }
-  const tierRewards: Record<string, number> = {};
-  const tierTaskRewards: Record<string, number> = {};
-  const tierMeta: Record<string, { description?: string; imageUrl?: string }> = {};
-  for (const stage of stageOrder) {
-    tierRewards[stage] = lowerRewards[stage.toLowerCase()] ?? 0;
-    const taskRewardKey = Object.keys(rawTierTaskRewards).find((key) => String(key).trim().toLowerCase() === stage.toLowerCase());
-    tierTaskRewards[stage] = taskRewardKey ? Math.max(0, Number(rawTierTaskRewards[taskRewardKey]) || 0) : 0;
-    const metaHit = Object.keys(rawTierMeta).find((key) => String(key).trim().toLowerCase() === stage.toLowerCase());
-    if (metaHit) {
-      const entry = (rawTierMeta[metaHit] ?? {}) as Record<string, unknown>;
-      const description = String(entry.description ?? "").trim().slice(0, 220);
-      const imageUrl = String(entry.imageUrl ?? "").trim();
-      if (description || imageUrl) {
-        tierMeta[stage] = { ...(description ? { description } : {}), ...(imageUrl ? { imageUrl } : {}) };
-      }
-    }
-  }
-  const tasks = configuredTasks
-    .filter((task: any) => task && task.active !== false)
-    .map((task: any) => {
-      const metric = String(task.metric || "operator_points");
-      const threshold = metric === "account_created" ? 1 : Math.max(0, Number(task.requiredBonus || 0));
-      const art = String(task.imageUrl || "").trim();
-      const actionUrl = normalizeVipActionUrl(task.actionUrl);
-      const category = String(task.category || "Milestone");
-      const socialType = ["facebook_follow", "facebook_like", "facebook_comment", "facebook_share", "telegram_join", "whatsapp_join"].includes(String(task.socialType || ""))
-        ? String(task.socialType)
-        : "";
-      // Admin verification is attached to each configured social action, not
-      // the whole tier. Other tasks in the same tier retain their live metric.
-      const manualClaim = Boolean(socialType);
-      const claim = claimsByTask.get(String(task.id));
-      const claimStatus = String(claim?.status || "none") as "none" | "pending" | "verified" | "rejected" | "approved";
-      const taskThreshold = manualClaim ? 1 : threshold;
-      const progress = manualClaim ? (claimStatus === "verified" || claimStatus === "approved" ? 1 : 0) : metricValue(metric);
-      return {
-        id: String(task.id),
-        title: String(task.title || "Milestone Task"),
-        description: String(task.description || ""),
-        category,
-        metric,
-        requiredBonus: taskThreshold,
-        reward: tierTaskRewards[category] || 0,
-        manualClaim,
-        ...(socialType ? { socialType } : {}),
-        claimStatus,
-        ...(art ? { imageUrl: art } : {}),
-        ...(actionUrl ? { actionUrl } : {}),
-        progress,
-        unlocked: progress >= taskThreshold,
-        claimed: claimStatus === "approved",
-        stageIndex: Math.max(0, stageOrder.indexOf(category.trim() || "Milestone")),
-        stageLocked: false as boolean,
-      };
-    });
-  for (const task of tasks) {
-    const idx = Math.max(0, Number((task as any).stageIndex || 0));
-    const open = idx < stageOpen.length ? stageOpen[idx] : true;
-    (task as any).stageLocked = !open;
-    if (!open) task.unlocked = false;
-  }
-
-  // Collector track is admin-managed like every other track: it appears only
-  // when the admin configures tasks with metric collectibles_claimed. No
-  // hardcoded seeding here so admin adds, renames, or removes it freely.
-
-  // Journey rank = number of claimed stage rewards.
-
-  // Journey rank = number of claimed stage rewards.
-  const vipLevel = activeClaimedTiers.length;
-
-  return {
-    tasks,
-    vipLevel,
-    stageOrder,
-    tierRewards,
-    tierTaskRewards,
-    manualClaimCategories,
-    tierMeta,
-    claimedTierRewards: activeClaimedTiers,
-    referralRates: {
-      level1: Number(config.level1InviteIncomePct ?? 15),
-      level2: Number(config.level2InviteIncomePct ?? 5),
-      level3: Number(config.level3InviteIncomePct ?? 0),
-      level4: Number(config.level4InviteIncomePct ?? 0)
-    },
-    progress: {
-      level1Bonus,
-      level2Bonus,
-      level3Bonus,
-      level4Bonus,
-      accumulatedBonus,
-      totalReferralBonus,
-      operatorPoints
-    }
-  };
-}
-
-export async function verifyVipTask(phone: string, taskId: string) {
-  const drizzleDb = requireDatabase("verify a milestone task");
-  const cleanPhone = String(phone || "").trim();
-  const cleanTaskId = String(taskId || "").trim().slice(0, 64);
-  if (!cleanPhone || !cleanTaskId) throw new Error("Choose a task to verify.");
-
-  const config = await getSiteConfig();
-  const configuredTasks = Array.isArray(config.vipTasks) ? config.vipTasks : [];
-  const task = configuredTasks.find((entry: any) => String(entry?.id || "") === cleanTaskId && entry?.active !== false) as any;
-  if (!task) throw new Error("This task is no longer available.");
-  const category = String(task.category || "Milestone").trim();
-  const tierImageUrl = vipTierImage(config, category);
-  const board = await getVipTaskboard(cleanPhone);
-  const boardTask = board.tasks.find((candidate) => candidate.id === cleanTaskId);
-  if (!boardTask) throw new Error("This task is no longer available.");
-  const requiresAdminCheck = Boolean(boardTask.socialType);
-  if (!requiresAdminCheck && Number(boardTask.progress || 0) < Number(boardTask.requiredBonus || 0)) {
-    throw new Error("Complete this task requirement before claiming it.");
-  }
-  if (!requiresAdminCheck && boardTask.stageLocked) throw new Error("Complete the previous tier first.");
-  const rawTaskRewards = readJsonRecord((config as any).vipTierTaskRewards);
-  const rewardKey = Object.keys(rawTaskRewards).find((key) => key.trim().toLowerCase() === category.toLowerCase());
-  const reward = rewardKey ? Math.max(0, Number(rawTaskRewards[rewardKey]) || 0) : 0;
-  if (!(reward > 0)) throw new Error("This task reward is not available yet.");
-  const timestamp = new Date().toISOString();
-  let claimId = "";
-  const taskStatus: "pending" | "approved" = requiresAdminCheck ? "pending" : "approved";
-
-  await drizzleDb.transaction(async (tx) => {
-    const userRows = await tx.select().from(schema.users)
-      .where(eq(schema.users.phone, cleanPhone)).limit(1).for("update");
-    const user = userRows[0];
-    if (!user) throw new Error("User not found.");
-    if (user.locked) throw new Error("This account cannot claim milestone rewards.");
-    const claimedTiers = readJsonStringArray((user as any).claimedTierRewards);
-    const stageIndex = (board.stageOrder || []).findIndex((name) => name.toLowerCase() === category.toLowerCase());
-    if (stageIndex > 0 && !claimedTiers.some((name) => name.toLowerCase() === board.stageOrder?.[stageIndex - 1]?.toLowerCase())) {
-      throw new Error("Complete the previous tier first.");
-    }
-
-    const existingRows = await tx.select().from(schema.vipTaskClaims)
-      .where(and(eq(schema.vipTaskClaims.userId, cleanPhone), eq(schema.vipTaskClaims.taskId, cleanTaskId)))
-      .limit(1).for("update");
-    const existing = existingRows[0];
-    if (existing?.status === "approved") throw new Error("This task has already been claimed.");
-    if (existing?.status === "verified") throw new Error("This task is verified. Claim its reward.");
-    if (existing?.status === "pending" && requiresAdminCheck) throw new Error("This task is already being verified.");
-
-    claimId = existing?.id || `vpc_${crypto.randomBytes(12).toString("hex")}`;
-    const claimValues = {
-      category,
-      taskTitle: String(task.title || "Milestone task").slice(0, 255),
-      reward,
-      proof: "",
-      status: taskStatus,
-      submittedAt: timestamp,
-      reviewedAt: requiresAdminCheck ? null : timestamp,
-      reviewedBy: requiresAdminCheck ? null : "system",
-      reviewNote: null
-    };
-
-    if (!requiresAdminCheck) {
-      const claimedVipTasks = readJsonStringArray((user as any).claimedVipTasks);
-      if (!claimedVipTasks.includes(cleanTaskId)) claimedVipTasks.push(cleanTaskId);
-      await tx.update(schema.users).set({
-        points: sql`${schema.users.points} + ${reward}`,
-        claimedVipTasks
-      }).where(eq(schema.users.phone, cleanPhone));
-      await tx.insert(schema.transactions).values({
-        id: `vip_${claimId}`.slice(0, 64),
-        userId: cleanPhone,
-        type: "vip_task",
-        amount: reward,
-        currency: "UGX",
-        status: "SUCCESSFUL",
-        paymentMethod: "VIP_TASK",
-        phone: cleanPhone,
-        itemId: `task:${cleanTaskId}`.slice(0, 64),
-        mode: "auto",
-        metadata: { claimId, category, tierName: category, tierImageUrl, taskTitle: String(task.title || "Milestone task") },
-        timestamp
-      });
-    }
-
-    if (existing) {
-      await tx.update(schema.vipTaskClaims).set(claimValues).where(eq(schema.vipTaskClaims.id, existing.id));
-    } else {
-      await tx.insert(schema.vipTaskClaims).values({
-        id: claimId,
-        userId: cleanPhone,
-        taskId: cleanTaskId,
-        ...claimValues
-      });
-    }
-  });
-
-  if (!requiresAdminCheck) {
-    try {
-      await createNotification(cleanPhone, `${category} Bonus`, `${category} milestone bonus of ${formatCurrencyForDb(reward)} was credited to your withdrawable balance.`, "rewards", reward, { eventType: "milestone_bonus", tierName: category, tierImageUrl });
-    } catch (error) {
-      logError("[VIP Task] Reward notification failed after successful credit:", error);
-    }
-  }
-  return { success: true, claimId, status: taskStatus, reward };
-}
-
-/** Credit a manually verified social task only after the user taps its reward. */
-export async function claimVerifiedVipTask(phone: string, taskId: string) {
-  const drizzleDb = requireDatabase("claim a verified community task");
-  const cleanPhone = String(phone || "").trim();
-  const cleanTaskId = String(taskId || "").trim().slice(0, 64);
-  if (!cleanPhone || !cleanTaskId) throw new Error("Choose a task to claim.");
-  const config = await getSiteConfig();
-  const task = (Array.isArray(config.vipTasks) ? config.vipTasks : [])
-    .find((entry: any) => String(entry?.id || "") === cleanTaskId && entry?.active !== false) as any;
-  if (!task || !task.socialType) throw new Error("This community task is no longer available.");
-  const tierName = String(task.category || "Milestone").trim();
-  const tierImageUrl = vipTierImage(config, tierName);
-  const board = await getVipTaskboard(cleanPhone);
-  const boardTask = board.tasks.find((entry) => entry.id === cleanTaskId);
-  if (!boardTask || boardTask.stageLocked) throw new Error("Complete the previous tier first.");
-  let reward = 0;
-  const timestamp = new Date().toISOString();
-  await drizzleDb.transaction(async (tx) => {
-    const userRows = await tx.select().from(schema.users)
-      .where(eq(schema.users.phone, cleanPhone)).limit(1).for("update");
-    const user = userRows[0];
-    if (!user) throw new Error("User not found.");
-    if (user.locked) throw new Error("This account cannot claim milestone rewards.");
-    const rows = await tx.select().from(schema.vipTaskClaims)
-      .where(and(eq(schema.vipTaskClaims.userId, cleanPhone), eq(schema.vipTaskClaims.taskId, cleanTaskId)))
-      .limit(1).for("update");
-    const claim = rows[0];
-    if (!claim || claim.status !== "verified") {
-      if (claim?.status === "approved") throw new Error("This task reward has already been claimed.");
-      throw new Error("This task has not been verified yet.");
-    }
-    reward = Math.max(0, Number(claim.reward) || 0);
-    if (!(reward > 0)) throw new Error("This task reward is not available.");
-    const claimedVipTasks = readJsonStringArray((user as any).claimedVipTasks);
-    if (!claimedVipTasks.includes(cleanTaskId)) claimedVipTasks.push(cleanTaskId);
-    await tx.update(schema.users).set({
-      points: sql`${schema.users.points} + ${reward}`,
-      claimedVipTasks
-    }).where(eq(schema.users.phone, cleanPhone));
-    await tx.insert(schema.transactions).values({
-      id: `vip_${claim.id}`.slice(0, 64),
-      userId: cleanPhone,
-      type: "vip_task",
-      amount: reward,
-      currency: "UGX",
-      status: "SUCCESSFUL",
-      paymentMethod: "VIP_TASK",
-      phone: cleanPhone,
-      itemId: `task:${cleanTaskId}`.slice(0, 64),
-      mode: "auto",
-      metadata: { claimId: claim.id, category: claim.category, tierName, tierImageUrl, taskTitle: claim.taskTitle },
-      timestamp
-    });
-    await tx.update(schema.vipTaskClaims).set({ status: "approved" }).where(eq(schema.vipTaskClaims.id, claim.id));
-  });
-  try {
-    await createNotification(cleanPhone, `${tierName} Bonus`, `${tierName} milestone bonus of ${formatCurrencyForDb(reward)} was credited to your withdrawable balance.`, "rewards", reward, { eventType: "milestone_bonus", tierName, tierImageUrl });
-  } catch (error) {
-    logError("[VIP Task] Reward notification failed after successful claim:", error);
-  }
-  return { success: true, status: "approved" as const, reward };
-}
-
-export async function listPendingVipTaskClaims() {
-  const drizzleDb = requireDatabase("load submitted milestone tasks");
-  const config = await getSiteConfig();
-  const socialTaskIds = (Array.isArray(config.vipTasks) ? config.vipTasks : [])
-    .filter((task: any) => task && task.active !== false && Boolean(task.socialType))
-    .map((task: any) => String(task.id || "").trim())
-    .filter(Boolean);
-  if (socialTaskIds.length === 0) return [];
-  return drizzleDb.select({
-    id: schema.vipTaskClaims.id,
-    userId: schema.vipTaskClaims.userId,
-    username: schema.users.username,
-    taskId: schema.vipTaskClaims.taskId,
-    taskTitle: schema.vipTaskClaims.taskTitle,
-    category: schema.vipTaskClaims.category,
-    reward: schema.vipTaskClaims.reward,
-    submittedAt: schema.vipTaskClaims.submittedAt
-  }).from(schema.vipTaskClaims)
-    .leftJoin(schema.users, eq(schema.users.phone, schema.vipTaskClaims.userId))
-    .where(and(
-      eq(schema.vipTaskClaims.status, "pending"),
-      inArray(schema.vipTaskClaims.taskId, socialTaskIds)
-    ))
-    .orderBy(asc(schema.vipTaskClaims.submittedAt))
-    .limit(250);
-}
-
-/** Clears milestone configuration and claim state without reversing rewards
- * already credited to users or deleting their transaction history. */
-export async function adminResetVipMilestones() {
-  const drizzleDb = requireDatabase("reset milestones");
-  try {
-    await drizzleDb.transaction(async (tx) => {
-      const configRows = await tx.select().from(schema.siteConfig)
-        .where(eq(schema.siteConfig.id, "main")).limit(1).for("update");
-      const current = readJsonRecord(configRows[0]?.configJson);
-      const resetConfig = {
-        ...current,
-        vipTaskCategories: [],
-        vipTierRewards: {},
-        vipTierTaskRewards: {},
-        vipManualClaimCategories: [],
-        vipTierMeta: {},
-        vipTasks: [],
-      };
-
-      await tx.delete(schema.vipTaskClaims);
-      await tx.update(schema.users).set({ claimedVipTasks: [], claimedTierRewards: [] });
-      await tx.insert(schema.siteConfig).values({ id: "main", configJson: resetConfig })
-        .onDuplicateKeyUpdate({ set: { configJson: resetConfig } });
-    });
-    return { success: true };
-  } catch (error) {
-    throw databaseFailure("reset milestones", error);
-  }
-}
-
-export async function reviewVipTaskClaim(
-  claimId: string,
-  decision: "approve" | "reject",
-  adminPhone: string,
-  reviewNote = ""
-) {
-  const drizzleDb = requireDatabase("review a milestone task");
-  const cleanId = String(claimId || "").trim().slice(0, 64);
-  const note = String(reviewNote || "").trim().slice(0, 1000);
-  let userId = "";
-  let tierName = "Milestone";
-  let tierImageUrl = "";
-  let reward = 0;
-
-  await drizzleDb.transaction(async (tx) => {
-    const rows = await tx.select().from(schema.vipTaskClaims)
-      .where(eq(schema.vipTaskClaims.id, cleanId)).limit(1).for("update");
-    const claim = rows[0];
-    if (!claim) throw new Error("Submission not found.");
-    if (claim.status !== "pending") throw new Error("This submission has already been reviewed.");
-    userId = claim.userId;
-    tierName = String(claim.category || "Milestone").trim();
-    reward = Number(claim.reward) || 0;
-    const reviewedAt = new Date().toISOString();
-
-    if (decision === "approve") {
-      const config = await getSiteConfig();
-      const configured = (Array.isArray(config.vipTasks) ? config.vipTasks : []).some(
-        (task: any) => String(task?.id || "") === claim.taskId && Boolean(task?.socialType) && task.active !== false
-      );
-      if (!configured) throw new Error("This community task is no longer available.");
-      tierImageUrl = vipTierImage(config, tierName);
-    }
-
-    await tx.update(schema.vipTaskClaims).set({
-      status: decision === "approve" ? "verified" : "rejected",
-      reviewedAt,
-      reviewedBy: String(adminPhone || "admin").slice(0, 32),
-      reviewNote: note || null
-    }).where(eq(schema.vipTaskClaims.id, cleanId));
-  });
-
-  if (decision === "approve") {
-    await createNotification(userId, `${tierName} Task Verified`, `Your ${tierName} social task was verified. Claim the ${formatCurrencyForDb(reward)} bonus from Milestones.`, "rewards", undefined, { eventType: "milestone_task_verified", tierName, tierImageUrl });
-  }
-  return { success: true, status: decision === "approve" ? "verified" as const : "rejected" as const, reward };
-}
-
-function formatCurrencyForDb(amount: number) {
-  return `UGX ${Math.max(0, Number(amount) || 0).toLocaleString()}`;
-}
-
-function vipTierImage(config: SiteConfig, category: string): string {
-  const tierMeta = readJsonRecord((config as any).vipTierMeta);
-  const key = Object.keys(tierMeta).find((name) => name.trim().toLowerCase() === category.trim().toLowerCase());
-  return key ? String(tierMeta[key]?.imageUrl || "").trim() : "";
-}
-
-export async function claimTierReward(phone: string, category: string) {
-  const board = await getVipTaskboard(phone);
-  const stage = String(category || "").trim();
-  const inStage = board.tasks.filter((candidate) => candidate.category === stage);
-  if (!stage || inStage.length === 0) throw new Error("This journey stage is not currently available.");
-  const stageKey = stage.toLowerCase();
-  const claimedStageKeys = new Set((board.claimedTierRewards || []).map((name) => name.toLowerCase()));
-  if (claimedStageKeys.has(stageKey)) throw new Error("Stage reward already claimed.");
-  const idx = Math.max(0, (board.stageOrder || []).findIndex((name) => name.toLowerCase() === stageKey));
-  if (idx > 0 && !claimedStageKeys.has((board.stageOrder || [])[idx - 1].toLowerCase())) {
-    throw new Error("Complete the earlier journey stage first.");
-  }
-  const pending = inStage.filter((t) => Number(t.progress || 0) < Number(t.requiredBonus || 0));
-  if (pending.length > 0) throw new Error(`Complete all ${stage} achievements first.`);
-  const reward = Math.max(0, Number(board.tierRewards?.[stage] || 0));
-  if (!(reward > 0)) throw new Error("No reward is set for this stage yet.");
-  const tierImageUrl = String(board.tierMeta?.[stage]?.imageUrl || "").trim();
-
-  const drizzleDb = requireDatabase("claim the journey stage reward");
-  let claimedTierRewards: string[] = [];
-  const transactionId = `vip_${crypto.randomBytes(8).toString("hex")}`;
-  const claimedAt = new Date().toISOString();
-  await drizzleDb.transaction(async (tx) => {
-    const userRows = await tx.select().from(schema.users)
-      .where(eq(schema.users.phone, phone))
-      .limit(1)
-      .for("update");
-    const user = userRows[0];
-    if (!user) throw new Error("User not found");
-    claimedTierRewards = readJsonStringArray((user as any).claimedTierRewards);
-    if (claimedTierRewards.some((name) => name.toLowerCase() === stageKey)) throw new Error("Stage reward already claimed.");
-    const socialTaskIds = inStage.filter((task) => Boolean(task.socialType)).map((task) => task.id);
-    if (socialTaskIds.length > 0) {
-      const approvedClaims = await tx.select({ taskId: schema.vipTaskClaims.taskId })
-        .from(schema.vipTaskClaims)
-        .where(and(
-          eq(schema.vipTaskClaims.userId, phone),
-          inArray(schema.vipTaskClaims.status, ["verified", "approved"]),
-          inArray(schema.vipTaskClaims.taskId, socialTaskIds)
-        ));
-      if (approvedClaims.length !== socialTaskIds.length) {
-        throw new Error("Complete every social task in this tier before collecting its completion bonus.");
-      }
-    }
-    claimedTierRewards.push(stage);
-
-    // Credit directly to withdrawable balance (points)! The reward comes
-    // from server-side site configuration, never the client.
-    await tx.update(schema.users).set({
-      points: sql`${schema.users.points} + ${reward}`,
-      claimedTierRewards
-    }).where(eq(schema.users.phone, phone));
-
-    await tx.insert(schema.transactions).values({
-      id: transactionId,
-      userId: phone,
-      type: "vip_task",
-      amount: reward,
-      currency: "UGX",
-      status: "SUCCESSFUL",
-      paymentMethod: "VIP_TASK",
-      phone,
-      itemId: `tier:${stage}`.slice(0, 64),
-      mode: "auto",
-      metadata: { category: stage, tierName: stage, tierImageUrl },
-      timestamp: claimedAt
-    });
-  });
-
-  // Create notification alert
-  await createNotification(
-    phone,
-    `${stage} Bonus`,
-    `${stage} milestone bonus of UGX ${reward.toLocaleString()} was credited to your withdrawable balance.`,
-    "rewards",
-    reward,
-    { eventType: "milestone_bonus", tierName: stage, tierImageUrl }
-  );
-
-  await sendChatMessage({
-    roomId: "shared",
-    sender: "system",
-    senderName: "SYSTEM BROADCAST",
-    text: `User ${phone.slice(0, 4)}*** claimed the ${stage} stage reward of UGX ${reward.toLocaleString()}!`
-  });
-
-  return { bonus: reward, claimedTierRewards };
-}
-
 export async function adminUpdateUserLockStatus(phone: string, locked: boolean) {
   return await updateUserProfile(phone, { locked });
 }
 
-// Admin balance adjustment: atomic delta on withdrawable (points) or deposit
-// (rechargeBalance) with a paired audit ledger row. The row is intentionally
-// invisible to the user (getUserTransactions filters it out) and sends no
-// notification — it exists for admin/support auditing only.
-export async function adminAdjustBalance(
-  phone: string,
-  target: "points" | "rechargeBalance",
-  amount: number,
-  reason?: string
-): Promise<{ balance: number }> {
-  if (target !== "points" && target !== "rechargeBalance") {
-    throw new Error("Invalid balance target.");
-  }
+// Admin balance adjustment: atomic delta on the one balance (points) with a
+// paired audit ledger row. The row is intentionally invisible to the user
+// (getUserTransactions filters it out) and sends no notification — it exists
+// for admin/support auditing only.
+export async function adminAdjustBalance(phone: string, amount: number, reason?: string): Promise<{ balance: number }> {
   if (!Number.isSafeInteger(amount) || amount === 0) {
     throw new Error("Amount must be a non-zero whole number of UGX.");
   }
-  const label = target === "points" ? "withdrawable" : "deposit";
   const drizzleDb = requireDatabase("adjust the user balance");
 
   await drizzleDb.transaction(async (tx) => {
-    const rows = await tx.select().from(schema.users)
-      .where(eq(schema.users.phone, phone))
-      .limit(1)
-      .for("update");
+    const rows = await tx.select().from(schema.users).where(eq(schema.users.phone, phone)).limit(1).for("update");
     const user = rows[0];
     if (!user) throw new Error("User not found");
-    const current = Number(user[target] || 0);
+    const current = Number(user.points || 0);
     const next = current + amount;
     if (next < 0) {
-      throw new Error(`Adjustment would overdraw the ${label} balance. Available: UGX ${current.toLocaleString()}.`);
+      throw new Error(`Adjustment would overdraw the balance. Available: UGX ${current.toLocaleString()}.`);
     }
 
-    await tx.update(schema.users)
-      .set(target === "points"
-        ? { points: sql`${schema.users.points} + ${amount}` }
-        : { rechargeBalance: sql`${schema.users.rechargeBalance} + ${amount}` })
+    await tx
+      .update(schema.users)
+      .set({ points: sql`${schema.users.points} + ${amount}` })
       .where(eq(schema.users.phone, phone));
 
     await tx.insert(schema.transactions).values({
@@ -3469,7 +2183,6 @@ export async function adminAdjustBalance(
       metadata: {
         direction: amount > 0 ? "credit" : "debit",
         delta: amount,
-        target,
         balanceBefore: current,
         balanceAfter: next,
         reason: reason || ""
@@ -3480,10 +2193,17 @@ export async function adminAdjustBalance(
 
   const profile = await getUserProfile(phone);
   if (!profile) throw new Error("Balance adjusted, but the account could not be reloaded.");
-  return { balance: Number(profile[target] || 0) };
+  return { balance: Number(profile.points || 0) };
 }
 
-export async function adminCreateAnnouncement(title: string, message: string, readMoreLink?: string, category?: string, imageUrl?: string, tag?: string) {
+export async function adminCreateAnnouncement(
+  title: string,
+  message: string,
+  readMoreLink?: string,
+  category?: string,
+  imageUrl?: string,
+  tag?: string
+) {
   const anc = {
     id: "anc_" + crypto.randomBytes(6).toString("hex"),
     title,
@@ -3501,11 +2221,21 @@ export async function adminCreateAnnouncement(title: string, message: string, re
   return anc;
 }
 
-
-export async function adminUpdateAnnouncement(id: string, title: string, message: string, readMoreLink?: string, category?: string, imageUrl?: string, tag?: string) {
+export async function adminUpdateAnnouncement(
+  id: string,
+  title: string,
+  message: string,
+  readMoreLink?: string,
+  category?: string,
+  imageUrl?: string,
+  tag?: string
+) {
   const drizzleDb = getDb();
   if (drizzleDb) {
-    await drizzleDb.update(schema.announcements).set({ title, message, readMoreLink, category, imageUrl, tag }).where(eq(schema.announcements.id, id));
+    await drizzleDb
+      .update(schema.announcements)
+      .set({ title, message, readMoreLink, category, imageUrl, tag })
+      .where(eq(schema.announcements.id, id));
   }
 }
 
@@ -3522,31 +2252,6 @@ export async function adminDeleteAnnouncement(id: string) {
   if (drizzleDb) {
     await drizzleDb.delete(schema.announcements).where(eq(schema.announcements.id, id));
   }
-}
-
-export async function adminGetChatConversations() {
-  const drizzleDb = getDb();
-  if (drizzleDb) {
-    const rows = await drizzleDb.select().from(schema.chatMessages);
-    const directMsgs = rows.filter(m => m.roomId && m.roomId.startsWith("direct_"));
-    const convoMap = new Map<string, { roomId: string; userPhone: string; userName: string; lastMessage: string; lastTimestamp: string }>();
-
-    for (const msg of directMsgs) {
-      const userPhone = msg.roomId.replace("direct_", "");
-      const existing = convoMap.get(msg.roomId);
-      if (!existing || new Date(msg.timestamp).getTime() > new Date(existing.lastTimestamp).getTime()) {
-        convoMap.set(msg.roomId, {
-          roomId: msg.roomId,
-          userPhone,
-          userName: msg.senderName || userPhone,
-          lastMessage: msg.text || (msg.image ? "[Attachment Image]" : ""),
-          lastTimestamp: msg.timestamp
-        });
-      }
-    }
-    return Array.from(convoMap.values()).sort((a, b) => new Date(b.lastTimestamp).getTime() - new Date(a.lastTimestamp).getTime());
-  }
-  return [];
 }
 
 // Site config is read on every authenticated request (session verification
@@ -3571,12 +2276,10 @@ export function invalidateSiteConfigCache(): void {
 export async function countPendingWithdrawals(): Promise<number> {
   const drizzleDb = requireDatabase("count pending withdrawals");
   try {
-    const rows = await drizzleDb.select({ value: sql<number>`COUNT(*)` })
+    const rows = await drizzleDb
+      .select({ value: sql<number>`COUNT(*)` })
       .from(schema.transactions)
-      .where(and(
-        eq(schema.transactions.type, "withdrawal"),
-        eq(schema.transactions.status, "pending")
-      ));
+      .where(and(eq(schema.transactions.type, "withdrawal"), eq(schema.transactions.status, "pending")));
     return Number(rows[0]?.value || 0);
   } catch (err) {
     throw databaseFailure("count pending withdrawals", err);
@@ -3586,12 +2289,10 @@ export async function countPendingWithdrawals(): Promise<number> {
 export async function countPendingDeposits(): Promise<number> {
   const drizzleDb = requireDatabase("count pending deposits");
   try {
-    const rows = await drizzleDb.select({ value: sql<number>`COUNT(*)` })
+    const rows = await drizzleDb
+      .select({ value: sql<number>`COUNT(*)` })
       .from(schema.transactions)
-      .where(and(
-        eq(schema.transactions.type, "deposit"),
-        eq(schema.transactions.status, "pending")
-      ));
+      .where(and(eq(schema.transactions.type, "deposit"), eq(schema.transactions.status, "pending")));
     return Number(rows[0]?.value || 0);
   } catch (err) {
     throw databaseFailure("count pending deposits", err);
@@ -3631,9 +2332,7 @@ export async function updateSiteConfig(newConfig: Partial<SiteConfig>): Promise<
     const rawCurrent = await getSiteConfig().catch(() => ({}));
     // Never spread a raw driver string: on MariaDB the JSON column reads back
     // as text, and spreading it writes char-index garbage ("0","1",... keys).
-    const current = (rawCurrent && typeof rawCurrent === "object" && !Array.isArray(rawCurrent))
-      ? rawCurrent
-      : {};
+    const current = rawCurrent && typeof rawCurrent === "object" && !Array.isArray(rawCurrent) ? rawCurrent : {};
     // hut12 tokens — sanitize merged config to heal stale presets
     const mergedRaw = { ...current, ...newConfig } as SiteConfig & Record<string, any>;
     const sanitizedTokens = sanitizeSiteConfig(mergedRaw);
@@ -3648,49 +2347,9 @@ export async function updateSiteConfig(newConfig: Partial<SiteConfig>): Promise<
       }
     }
 
-    if (Array.isArray(updated.vipTaskCategories)) {
-      updated.vipTaskCategories = dedupeCategories(updated.vipTaskCategories);
-    }
-
     if (Array.isArray((updated as any).categories)) {
-      (updated as any).categories = dedupeCategories((updated as any).categories);
-    }
-
-    if ((updated as any).categoryMeta && typeof (updated as any).categoryMeta === "object" && !Array.isArray((updated as any).categoryMeta)) {
-      const clean: Record<string, { description?: string }> = {};
-      for (const [key, value] of Object.entries((updated as any).categoryMeta)) {
-        const name = String(key).trim();
-        if (!name) continue;
-        const entry = (value ?? {}) as Record<string, unknown>;
-        const description = String(entry.description ?? "").trim().slice(0, 280);
-        if (description) {
-          clean[name] = { description };
-        }
-      }
-      (updated as any).categoryMeta = clean;
-    }
-
-    if ((updated as any).vipTierRewards && typeof (updated as any).vipTierRewards === "object" && !Array.isArray((updated as any).vipTierRewards)) {
-      const clean: Record<string, number> = {};
-      for (const [key, value] of Object.entries((updated as any).vipTierRewards)) {
-        const name = String(key).trim();
-        if (name) clean[name] = Math.max(0, Number(value) || 0);
-      }
-      (updated as any).vipTierRewards = clean;
-    }
-
-    if ((updated as any).vipTierTaskRewards && typeof (updated as any).vipTierTaskRewards === "object" && !Array.isArray((updated as any).vipTierTaskRewards)) {
-      const clean: Record<string, number> = {};
-      for (const [key, value] of Object.entries((updated as any).vipTierTaskRewards)) {
-        const name = String(key).trim();
-        if (name) clean[name] = Math.max(0, Number(value) || 0);
-      }
-      (updated as any).vipTierTaskRewards = clean;
-    }
-
-    if (Array.isArray((updated as any).vipManualClaimCategories)) {
       const seen = new Set<string>();
-      (updated as any).vipManualClaimCategories = (updated as any).vipManualClaimCategories
+      (updated as any).categories = (updated as any).categories
         .map((value: unknown) => String(value || "").trim())
         .filter((name: string) => {
           const key = name.toLowerCase();
@@ -3698,29 +2357,30 @@ export async function updateSiteConfig(newConfig: Partial<SiteConfig>): Promise<
           seen.add(key);
           return true;
         });
-    } else {
-      (updated as any).vipManualClaimCategories = [];
     }
 
-    if ((updated as any).vipTierMeta && typeof (updated as any).vipTierMeta === "object" && !Array.isArray((updated as any).vipTierMeta)) {
-      const clean: Record<string, { description?: string; imageUrl?: string }> = {};
-      for (const [key, value] of Object.entries((updated as any).vipTierMeta)) {
+    if ((updated as any).pollCategories !== undefined) {
+      (updated as any).pollCategories = normalizePollCategories((updated as any).pollCategories);
+    }
+
+    if (
+      (updated as any).categoryMeta &&
+      typeof (updated as any).categoryMeta === "object" &&
+      !Array.isArray((updated as any).categoryMeta)
+    ) {
+      const clean: Record<string, { description?: string }> = {};
+      for (const [key, value] of Object.entries((updated as any).categoryMeta)) {
         const name = String(key).trim();
         if (!name) continue;
         const entry = (value ?? {}) as Record<string, unknown>;
-      const description = String(entry.description ?? "").trim().slice(0, 220);
-        const imageUrl = String(entry.imageUrl ?? "").trim();
-        if (description || imageUrl) {
-          clean[name] = { ...(description ? { description } : {}), ...(imageUrl ? { imageUrl } : {}) };
+        const description = String(entry.description ?? "")
+          .trim()
+          .slice(0, 280);
+        if (description) {
+          clean[name] = { description };
         }
       }
-      (updated as any).vipTierMeta = clean;
-    }
-
-    if (Array.isArray(updated.vipTasks)) {
-      updated.vipTasks = updated.vipTasks
-        .filter((task: any) => task && String(task.id || "").trim() && String(task.title || "").trim())
-        .map((task: any) => normalizeVipTask(task));
+      (updated as any).categoryMeta = clean;
     }
 
     updated.minimumDeposit = getMinimumDepositAmount(updated);
@@ -3735,7 +2395,10 @@ export async function updateSiteConfig(newConfig: Partial<SiteConfig>): Promise<
       throw new SiteConfigValidationError("Maximum withdrawal cannot be lower than minimum withdrawal.");
     }
 
-    await drizzleDb.insert(schema.siteConfig).values({ id: "main", configJson: updated }).onDuplicateKeyUpdate({ set: { configJson: updated } });
+    await drizzleDb
+      .insert(schema.siteConfig)
+      .values({ id: "main", configJson: updated })
+      .onDuplicateKeyUpdate({ set: { configJson: updated } });
     // Publish the new config to the in-process read cache so the very next
     // request sees the admin's save instead of a stale 30s-old snapshot.
     siteConfigCache = { config: updated, expiresAt: Date.now() + SITE_CONFIG_CACHE_TTL_MS };
